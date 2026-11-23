@@ -27,7 +27,9 @@
        "Diashow"-Livebild ganz ohne JavaScript. Kein direkter MJPEG-<img>
        mehr: multipart/x-mixed-replace wird von manchen Captive-Portal-
        Browsern (z.B. Switch 2) gar nicht dargestellt. */
-    .camera-frame {
+    .camera-frame,
+    .camera-image {
+      display: block;
       max-width: 100%;
       width: 640px;
       aspect-ratio: 4 / 3;
@@ -39,10 +41,51 @@
 </head>
 <body>
   <h1>🦾 Zweite Seite</h1>
-  <p>Statisches HTML, kein JavaScript — läuft auf einem eigenen Port.</p>
+  <p>Statisches HTML — JavaScript optional.</p>
 
-  <!-- Eigenes, sich selbst refreshendes Dokument statt direktem <img> —
-       dadurch flackert nur das Bild, nicht die ganze Seite. -->
-  <iframe class="camera-frame" src="/camera-frame.html" title="Live-Kamerabild der Klaue"></iframe>
+  <!-- Fallback ohne JavaScript: eigenes, sich selbst refreshendes Dokument —
+       dadurch flackert nur das Bild, nicht die ganze Seite. Schafft wegen des
+       kompletten Neuladens aber nur wenige Bilder pro Sekunde. -->
+  <iframe class="camera-frame" id="camera-frame" src="/camera-frame.html" title="Live-Kamerabild der Klaue"></iframe>
+
+  <!-- Mit JavaScript: iframe durch ein <img> ersetzen, das direkt nach jedem
+       geladenen Bild das nächste anfordert, ohne die Seite neu aufzubauen.
+       Bewusst ES5 (var, function) für alte WebKit-Browser. -->
+  <script>
+    (function () {
+      var cameraFrame = document.getElementById("camera-frame");
+      var cameraImage = document.createElement("img");
+      var requestCounter = 0;
+
+      cameraImage.className = "camera-image";
+      cameraImage.alt = "Live-Kamerabild der Klaue";
+
+      // Höchstens so oft anfragen, wie die Kamera neue Bilder liefert
+      // (frame_rate in config.ini) — schneller ergibt nur doppelte Bilder.
+      var minimumMillisecondsBetweenRequests = 1000 / 15;
+      var lastRequestTime = 0;
+
+      function scheduleNextSnapshot() {
+        var elapsedMilliseconds = new Date().getTime() - lastRequestTime;
+        setTimeout(requestNextSnapshot,
+          Math.max(0, minimumMillisecondsBetweenRequests - elapsedMilliseconds));
+      }
+
+      function requestNextSnapshot() {
+        lastRequestTime = new Date().getTime();
+        requestCounter += 1;
+        // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
+        cameraImage.src = "/camera/snapshot?frame=" + requestCounter;
+      }
+
+      cameraImage.onload = scheduleNextSnapshot;
+      cameraImage.onerror = function () {
+        setTimeout(requestNextSnapshot, 500);
+      };
+
+      cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);
+      requestNextSnapshot();
+    })();
+  </script>
 </body>
 </html>

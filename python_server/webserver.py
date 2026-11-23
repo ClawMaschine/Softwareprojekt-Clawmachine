@@ -1,4 +1,3 @@
-import time
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -23,6 +22,9 @@ camera_configuration = load_camera_configuration()
 camera = Camera(
     device_index=camera_configuration.device_index,
     jpeg_quality=camera_configuration.jpeg_quality,
+    frame_width=camera_configuration.frame_width,
+    frame_height=camera_configuration.frame_height,
+    frame_rate=camera_configuration.frame_rate,
 )
 
 
@@ -50,9 +52,11 @@ app.mount("/firmware", StaticFiles(directory=FIRMWARE_UPDATES_DIRECTORY), name="
 
 
 def generate_mjpeg_frames():
-    frame_interval_seconds = 1 / camera_configuration.frame_rate
+    # Wartet jeweils auf das nächste Bild aus dem Capture-Thread der Kamera,
+    # statt selbst zu lesen. So können beliebig viele Clients gleichzeitig zusehen.
+    last_frame_number = 0
     while True:
-        jpeg_bytes = camera.read_jpeg_frame()
+        last_frame_number, jpeg_bytes = camera.wait_for_next_jpeg_frame(last_frame_number)
         if jpeg_bytes is not None:
             yield (
                 b"--" + MJPEG_STREAM_BOUNDARY.encode() + b"\r\n"
@@ -60,7 +64,6 @@ def generate_mjpeg_frames():
                 b"Content-Length: " + str(len(jpeg_bytes)).encode() + b"\r\n\r\n"
                 + jpeg_bytes + b"\r\n"
             )
-        time.sleep(frame_interval_seconds)
 
 
 @app.get("/camera/stream")

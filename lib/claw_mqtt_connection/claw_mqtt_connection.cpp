@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 
+static const uint16_t MQTT_BUFFER_SIZE_BYTES = 1024;
 
 ClawMqttConnection::ClawMqttConnection(
     const char *wifiSsid,
@@ -29,6 +30,9 @@ void ClawMqttConnection::begin()
 {
   WiFi.mode(WIFI_STA);
   mqttClient.setServer(mqttBrokerHost, mqttBrokerPort);
+  // PubSubClient verwirft eingehende Pakete ueber seiner Puffergroesse (Standard 256 Byte)
+  // ohne Meldung. Das Settings-JSON des Servers ist mit Topic-Name laenger (ca. 325 Byte).
+  mqttClient.setBufferSize(MQTT_BUFFER_SIZE_BYTES);
 }
 
 void ClawMqttConnection::maintainConnection()

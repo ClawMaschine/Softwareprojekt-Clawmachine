@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+  <meta charset="UTF-8">
+  <title>Kamera-Test</title>
+  <!-- Diagnoseseite für den Captive-Portal-Browser der Switch: zeigt
+       nebeneinander, welche Methode für das Livebild funktioniert und wie
+       viele Bilder pro Sekunde ankommen. Aufruf: http://192.168.0.103/test.html
+       JavaScript bewusst im alten ES5-Stil (var, function), damit es auch in
+       älteren WebKit-Versionen läuft. -->
+  <style>
+    body {
+      margin: 0;
+      padding: 1rem;
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: sans-serif;
+    }
+
+    h2 {
+      margin: 1.5rem 0 0.5rem;
+      font-size: 1.2rem;
+    }
+
+    p {
+      margin: 0.25rem 0;
+      color: #8b949e;
+    }
+
+    .result {
+      font-size: 1.4rem;
+      font-weight: bold;
+      color: #e6edf3;
+    }
+
+    .camera-image {
+      display: block;
+      width: 480px;
+      max-width: 100%;
+      background: #161b22;
+      border: 1px solid #30363d;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>Kamera-Test</h1>
+
+  <h2>1. JavaScript</h2>
+  <p class="result" id="javascript-status">JavaScript: AUS</p>
+  <script>
+    document.getElementById("javascript-status").innerHTML = "JavaScript: AN";
+  </script>
+
+  <h2>2. MJPEG-Stream (ohne JavaScript)</h2>
+  <p>Funktioniert, wenn sich das Bild flüssig bewegt. Bleibt es leer oder
+    steht es nach dem ersten Bild, kann der Browser kein MJPEG.</p>
+  <img class="camera-image" src="/camera/stream" alt="MJPEG-Stream">
+
+  <h2>3. Einzelbilder per JavaScript</h2>
+  <p class="result" id="snapshot-frame-rate">Bilder/s: -</p>
+  <img class="camera-image" id="snapshot-image" alt="Einzelbilder per JavaScript">
+  <script>
+    (function () {
+      var snapshotImage = document.getElementById("snapshot-image");
+      var frameRateLabel = document.getElementById("snapshot-frame-rate");
+      var loadedFrameCount = 0;
+      var requestCounter = 0;
+
+      // Höchstens so oft anfragen, wie die Kamera neue Bilder liefert
+      // (frame_rate in config.ini) — schneller ergibt nur doppelte Bilder.
+      var minimumMillisecondsBetweenRequests = 1000 / 15;
+      var lastRequestTime = 0;
+
+      function scheduleNextSnapshot() {
+        var elapsedMilliseconds = new Date().getTime() - lastRequestTime;
+        setTimeout(requestNextSnapshot,
+          Math.max(0, minimumMillisecondsBetweenRequests - elapsedMilliseconds));
+      }
+
+      function requestNextSnapshot() {
+        lastRequestTime = new Date().getTime();
+        requestCounter += 1;
+        // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
+        snapshotImage.src = "/camera/snapshot?frame=" + requestCounter;
+      }
+
+      snapshotImage.onload = function () {
+        loadedFrameCount += 1;
+        scheduleNextSnapshot();
+      };
+      snapshotImage.onerror = function () {
+        setTimeout(requestNextSnapshot, 500);
+      };
+
+      setInterval(function () {
+        frameRateLabel.innerHTML = "Bilder/s: " + loadedFrameCount;
+        loadedFrameCount = 0;
+      }, 1000);
+
+      requestNextSnapshot();
+    })();
+  </script>
+</body>
+
+</html>

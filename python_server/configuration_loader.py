@@ -45,6 +45,8 @@ def load_mqtt_configuration() -> MqttConfiguration:
 class CameraConfiguration:
     device_index: int
     jpeg_quality: int
+    frame_width: int
+    frame_height: int
     frame_rate: float
     http_port: int
 
@@ -55,13 +57,17 @@ def load_camera_configuration() -> CameraConfiguration:
     config_parser.read([project_root / "config.ini", project_root / "config.local.ini"])
 
     device_index = config_parser.getint("camera", "device_index", fallback=0)
-    jpeg_quality = config_parser.getint("camera", "jpeg_quality", fallback=80)
+    jpeg_quality = config_parser.getint("camera", "jpeg_quality", fallback=70)
+    frame_width = config_parser.getint("camera", "frame_width", fallback=640)
+    frame_height = config_parser.getint("camera", "frame_height", fallback=480)
     frame_rate = config_parser.getfloat("camera", "frame_rate", fallback=15.0)
     http_port = config_parser.getint("camera", "http_port", fallback=8000)
 
     return CameraConfiguration(
         device_index=device_index,
         jpeg_quality=jpeg_quality,
+        frame_width=frame_width,
+        frame_height=frame_height,
         frame_rate=frame_rate,
         http_port=http_port,
     )
