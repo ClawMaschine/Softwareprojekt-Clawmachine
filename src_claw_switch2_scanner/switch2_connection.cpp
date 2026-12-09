@@ -565,6 +565,56 @@ static void resolveCommandChannel(NimBLERemoteService            *service,
   subscribeToCommandResponse(service, session, reportDescription->controllerName);
 }
 
+// --- Scannen nur, solange noch ein Controller fehlt -------------------------
+//
+// Der Scan kostet 30 % Funkzeit (siehe setInterval/setWindow in
+// beginControllerConnections) auf derselben Antenne, die WiFi und die
+// stehenden Controllerverbindungen brauchen. Lief er weiter, obwohl schon
+// beide Joy-Cons verbunden waren, starben die Verbindungen reproduzierbar
+// nach 13 bzw. 30 Sekunden mit reason=520 - das ist HCI 0x08, also
+// Supervision-Timeout: 4 Sekunden ohne ein einziges Paket auf dem Link
+// (setConnectionParams(..., 400) = 400 * 10 ms).
+//
+// Deshalb ruht der Scan, sobald so viele Controller verbunden sind, wie
+// erwartet werden. Beim Trennen laeuft er von selbst wieder an (onDisconnect),
+// und die Scan-Wache im loop() achtet auf dieselbe Bedingung.
+static constexpr size_t EXPECTED_CONTROLLER_COUNT = 2;
+
+static size_t connectedControllerCount()
+{
+  size_t count = 0;
+  for (size_t i = 0; i < MAXIMUM_CONTROLLER_SESSIONS; i++)
+  {
+    if (controllerSessions[i].isInUse)
+    {
+      count++;
+    }
+  }
+  return count;
+}
+
+static bool isAnotherControllerWanted()
+{
+  return connectedControllerCount() < EXPECTED_CONTROLLER_COUNT;
+}
+
+// Einzige Stelle, an der der Scan wieder angeworfen wird. Vorher stand
+// start() an drei Stellen einzeln, und jede musste die Bedingung selbst
+// kennen.
+static void startScanIfAnotherControllerIsWanted()
+{
+  if (!isAnotherControllerWanted())
+  {
+    Serial.printf("[SCAN]  %u von %u Controllern verbunden - Scan ruht, die Funkstrecke\n",
+                  static_cast<unsigned>(connectedControllerCount()),
+                  static_cast<unsigned>(EXPECTED_CONTROLLER_COUNT));
+    Serial.println("[SCAN]  gehoert jetzt den Verbindungen.");
+    return;
+  }
+
+  NimBLEDevice::getScan()->start(0, false, true);
+}
+
 // --- Verbindungsaufbau ------------------------------------------------------
 
 // Steht weiter unten, wird aber schon im Trennen-Callback gebraucht.
@@ -663,7 +713,7 @@ class Switch2ClientCallbacks : public NimBLEClientCallbacks
 
     evaluateConnectionLifetime(client->getPeerAddress());
 
-    NimBLEDevice::getScan()->start(0, false, true);
+    startScanIfAnotherControllerIsWanted();
   }
 
   // Die Verschluesselung mit dem gespeicherten LTK ist der einzige Teil dieser
@@ -819,7 +869,7 @@ static void connectToController(const NimBLEAddress &address,
 
     registerFailedConnectAttempt(address, false);
 
-    NimBLEDevice::getScan()->start(0, false, true);
+    startScanIfAnotherControllerIsWanted();
     return;
   }
 
@@ -967,8 +1017,9 @@ static void connectToController(const NimBLEAddress &address,
                     0);
 #endif
 
-  // Weiterscannen, damit der zweite Joy-Con gefunden wird.
-  NimBLEDevice::getScan()->start(0, false, true);
+  // Weiterscannen, damit der zweite Joy-Con gefunden wird - aber nur, solange
+  // ueberhaupt noch einer fehlt.
+  startScanIfAnotherControllerIsWanted();
 }
 
 // --- Scannen ----------------------------------------------------------------
@@ -1405,14 +1456,20 @@ void keepScanRunning()
     return;
   }
 
-  NimBLEScan *scan = NimBLEDevice::getScan();
-  if (scan->isScanning())
+  // Ein ruhender Scan ist bei vollstaendig verbundenen Controllern Absicht,
+  // kein Fehler.
+  if (!isAnotherControllerWanted())
+  {
+    return;
+  }
+
+  if (NimBLEDevice::getScan()->isScanning())
   {
     return;
   }
 
   Serial.println("[SCAN]  Scan lag still - Wache startet ihn neu.");
-  scan->start(0, false, true);
+  NimBLEDevice::getScan()->start(0, false, true);
 }
 
 void connectPendingController()
@@ -1434,10 +1491,9 @@ void connectPendingController()
   // es sah aus, als liesse sich nur ein Controller verbinden. Deshalb hier an
   // einer Stelle sicherstellen, dass gescannt wird, statt es an jedem Ausstieg
   // einzeln zu versuchen.
-  NimBLEScan *scan = NimBLEDevice::getScan();
-  if (!scan->isScanning())
+  if (isAnotherControllerWanted() && !NimBLEDevice::getScan()->isScanning())
   {
     Serial.println("[SCAN]  Scan war gestoppt - laeuft wieder.");
-    scan->start(0, false, true);
+    NimBLEDevice::getScan()->start(0, false, true);
   }
 }
