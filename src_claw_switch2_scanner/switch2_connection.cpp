@@ -339,6 +339,62 @@ static constexpr uint32_t VERBOSE_SCAN_WINDOW_MS = 20000;
 
 static uint32_t verboseScanUntilMs = 0;
 
+// --- Kopplungsfenster -------------------------------------------------------
+//
+// Ein Controller, der auf einen fremden Host zeigt, ist aus eigener Kraft nicht
+// erreichbar. Er muss in den Pairing-Modus, und das heisst warten, bis der
+// Bediener den Sync-Druck hinbekommt. Dabei stehen drei Dinge im Weg, die wir
+// selbst verursachen:
+//
+//   - Wartezeiten aus frueheren Fehlversuchen (nextConnectAllowedAtMs)
+//   - der ruhende Scan, sobald EXPECTED_CONTROLLER_COUNT erreicht ist; ein
+//     dritter Controller im Pairing-Modus wird dann gar nicht gesehen
+//   - die Log-Drosselung, die den entscheidenden Moment verschluckt
+//
+// Das Kopplungsfenster raeumt alle drei fuer eine Minute beiseite: Scan laeuft
+// in jedem Fall, alle Wartezeiten sind aufgehoben, jedes Advertisement wird
+// ausgegeben. Damit ist es gleichgueltig, in welchem Zustand der Controller
+// gerade ist - sobald er sich im Pairing-Modus bewirbt, wird er genommen.
+//
+// Gedacht als die eine Aktion, die ein Bediener ausloest, wenn er einen neuen
+// Controller einrichten will.
+static constexpr uint32_t PAIRING_WINDOW_MS = 60000;
+
+static uint32_t pairingWindowUntilMs = 0;
+
+bool isPairingWindowActive()
+{
+  if (pairingWindowUntilMs == 0)
+  {
+    return false;
+  }
+  if (static_cast<int32_t>(millis() - pairingWindowUntilMs) < 0)
+  {
+    return true;
+  }
+  pairingWindowUntilMs = 0;
+  Serial.println("[SCAN]  Kopplungsfenster beendet, Scan und Wartezeiten wieder normal.");
+  return false;
+}
+
+void startPairingWindow()
+{
+  pairingWindowUntilMs = millis() + PAIRING_WINDOW_MS;
+
+  // Wartezeiten und gemerkte Zustaende weg: ein neuer Controller soll nicht an
+  // der Strafe fuer einen Fehlversuch von vorhin haengen.
+  forgetTrackedDevices();
+  startVerboseScanWindow();
+
+  Serial.printf("[SCAN]  Kopplungsfenster offen fuer %u s.\n",
+                static_cast<unsigned>(PAIRING_WINDOW_MS / 1000));
+  Serial.println("[SCAN]  Jetzt Sync lang halten, bis die LEDs laufen. Hat der Controller");
+  Serial.println("[SCAN]  gerade auf einen Tastendruck reagiert, erst ca. 30 s warten -");
+  Serial.println("[SCAN]  in diesem Fenster sucht er nur seinen alten Host.");
+
+  NimBLEDevice::getScan()->start(0, false, true);
+}
+
 // --- Erzwungener Verbindungsversuch -----------------------------------------
 //
 // Normalerweise wird ein Controller uebersprungen, dessen Advertisement eine
@@ -595,6 +651,13 @@ static size_t connectedControllerCount()
 
 static bool isAnotherControllerWanted()
 {
+  // Waehrend des Kopplungsfensters wird in jedem Fall gescannt, auch wenn
+  // schon genug Controller verbunden sind: sonst liesse sich ein dritter nie
+  // einrichten, ohne vorher einen anderen zu trennen.
+  if (isPairingWindowActive())
+  {
+    return true;
+  }
   return connectedControllerCount() < EXPECTED_CONTROLLER_COUNT;
 }
 
@@ -1349,6 +1412,15 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
       record->failedConnectCount     = 0;
       record->nextConnectAllowedAtMs = 0;
       Serial.println("[SCAN]    -> Pairing-Modus erkannt, Wartezeit aufgehoben.");
+    }
+
+    // Im Kopplungsfenster gilt das ohne Einschraenkung: der Bediener hat
+    // ausdruecklich gesagt, dass er jetzt koppeln will.
+    if (isPairingWindowActive() && record->nextConnectAllowedAtMs != 0)
+    {
+      record->failedConnectCount     = 0;
+      record->nextConnectAllowedAtMs = 0;
+      Serial.println("[SCAN]    -> Kopplungsfenster: Wartezeit aufgehoben.");
     }
 
     if (findSessionByAddress(address) != nullptr)

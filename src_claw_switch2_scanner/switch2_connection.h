@@ -48,6 +48,14 @@ void disconnectIdleControllers();
 void setIdleDisconnectEnabled(bool isEnabled);
 bool isIdleDisconnectEnabled();
 
+// Oeffnet fuer eine Minute ein Kopplungsfenster: der Scan laeuft in jedem Fall
+// (auch wenn schon genug Controller verbunden sind), alle Wartezeiten aus
+// Fehlversuchen sind aufgehoben und jedes Advertisement wird ausgegeben. Die
+// eine Aktion, die ein Bediener ausloest, wenn er einen neuen Controller
+// einrichten will.
+void startPairingWindow();
+bool isPairingWindowActive();
+
 // Versucht EINMAL, den naechsten gefundenen Switch-2-Controller zu verbinden,
 // auch wenn sein Advertisement auf einen fremden Host zeigt (serielles
 // Kommando 'f'). Die Annahme, dass er uns dann abweist, ist nicht mehr

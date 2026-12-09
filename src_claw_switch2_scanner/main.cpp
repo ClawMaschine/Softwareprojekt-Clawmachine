@@ -104,6 +104,8 @@
 //   x = alles austragen: unser Speicher, NimBLE-Bonds, Scan-Wartezeiten
 //       und der Befehl an den Controller, uns zu vergessen
 //   m = Netzwerk an/aus - testen ohne Broker, WiFi wird dabei abgeschaltet
+//   n = Kopplungsfenster: 60 s scannen ohne Wartezeiten, neuen Controller
+//       einrichten (siehe startPairingWindow in switch2_connection.h)
 //   w = 20 s lang jedes Advertisement ausgeben (wirkt der Sync-Druck?)
 //   f = einmal trotz fremder Host-Adresse verbinden (blockt der Filter?)
 //   i = Trennen unberuehrter Controller an/aus (Standard AUS, sonst nach 3 min)
@@ -122,6 +124,7 @@ static void printHelp()
   Serial.println("[HELP]  p = Pairing jetzt starten | P = automatisches Koppeln an/aus");
   Serial.println("[HELP]  k = Kopplungen + NimBLE-Bonds zeigen | x = alles austragen");
   Serial.println("[HELP]  m = Netzwerk an/aus (ohne Broker testen, BLE allein auf der Antenne)");
+  Serial.println("[HELP]  n = neuen Controller koppeln (60 s Fenster, alles beiseite)");
   Serial.println("[HELP]  w = 20 s jedes Advertisement zeigen (Sync-Druck pruefen)");
   Serial.println("[HELP]  f = einmal trotz fremder Host-Adresse verbinden (Filter pruefen)");
   Serial.println("[HELP]  i = unberuehrte Controller nach 3 min trennen (Standard aus)");
@@ -200,6 +203,11 @@ static void handleSerialCommands()
         // Einmal trotz fremder Host-Adresse verbinden - der entscheidende
         // Versuch, ob der Filter oder der Controller blockt.
         forceNextConnectAttempt();
+        break;
+      case 'n':
+        // Neuen Controller einrichten: eine Minute lang alles beiseite, was
+        // dem Koppeln im Weg steht.
+        startPairingWindow();
         break;
       case 'w':
         // Beobachtungsfenster: jedes Advertisement wird ausgegeben. Zum
