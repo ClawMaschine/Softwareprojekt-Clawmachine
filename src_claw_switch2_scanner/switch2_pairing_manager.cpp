@@ -202,6 +202,28 @@ void printStoredPairings()
                 NimBLEDevice::getNumBonds());
 }
 
+void forgetStoredPairing(const NimBLEAddress &address)
+{
+  char storageKey[16];
+  buildStorageKey(address, storageKey, sizeof(storageKey));
+
+  pairingStorage.begin(PAIRING_STORAGE_NAMESPACE, false);
+  // isKey() zuerst, sonst protokolliert die Preferences-Huelle ein NOT_FOUND
+  // als Fehler - und aufgerufen wird das auch, wenn gar nichts gespeichert war.
+  const bool didRemove = pairingStorage.isKey(storageKey) && pairingStorage.remove(storageKey);
+  pairingStorage.end();
+
+  // Der zweite Speicher: applyStoredPairing legt den LTK zusaetzlich bei
+  // NimBLE ab. Bliebe er dort stehen, wuerde NimBLE bei der naechsten
+  // Verbindung von selbst mit dem alten Schluessel verschluesseln.
+  const bool didDeleteBond = NimBLEDevice::deleteBond(address);
+
+  Serial.printf("[PAIR]  Kopplung zu %s verworfen (Speicher: %s, NimBLE-Bond: %s).\n",
+                address.toString().c_str(),
+                didRemove ? "geloescht" : "war leer",
+                didDeleteBond ? "geloescht" : "war leer");
+}
+
 void clearStoredPairings()
 {
   // Zuerst den Controllern sagen, dass sie uns vergessen sollen - danach ist

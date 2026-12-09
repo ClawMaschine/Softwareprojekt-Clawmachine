@@ -379,6 +379,11 @@ static bool isVerboseScanActive()
 static NimBLEAddress   pendingConnectAddress;
 static volatile bool   hasPendingConnectAddress = false;
 
+// Hat sich der Controller im Pairing-Modus beworben? Das entscheidet, ob ein
+// gespeicherter Schluessel noch etwas wert ist, und muss deshalb mit der
+// Adresse zusammen in den Arduino-Task hinueber.
+static volatile bool   wasPendingConnectInPairingMode = false;
+
 // --- GATT-Baum ausgeben -----------------------------------------------------
 //
 // Pflicht, kein Luxus: laut Praxisberichten weichen die Characteristic-UUIDs
@@ -690,8 +695,9 @@ static bool waitForEncryption(NimBLEClient *client)
     delay(ENCRYPTION_POLL_INTERVAL_MS);
   }
 
-  Serial.println("[PAIR]  Verschluesselung kam nicht zustande. Der gespeicherte LTK passt");
-  Serial.println("[PAIR]  nicht - mit 'x' loeschen und neu koppeln ('p').");
+  Serial.println("[PAIR]  Verschluesselung kam nicht zustande, der gespeicherte LTK passt");
+  Serial.println("[PAIR]  nicht. Er wird gleich verworfen, der naechste Versuch laeuft dann");
+  Serial.println("[PAIR]  unverschluesselt. Danach mit 'p' neu koppeln.");
   return false;
 }
 
@@ -740,11 +746,25 @@ static void registerFailedConnectAttempt(const NimBLEAddress &address,
   }
 }
 
-static void connectToController(const NimBLEAddress &address)
+static void connectToController(const NimBLEAddress &address,
+                                bool                 wasAdvertisingPairingMode)
 {
   if (findSessionByAddress(address) != nullptr)
   {
     return;
+  }
+
+  // Ein Controller im Pairing-Modus hat JEDEN Host vergessen, auch uns. Ein
+  // gespeicherter LTK ist damit nachweislich veraltet, und ihn trotzdem
+  // anzuwenden war genau die Falle: applyStoredPairing() stoesst dann eine
+  // Verschluesselung an, die der Controller nicht bedienen kann, er trennt,
+  // wir verbinden neu - und das lief endlos im Kreis, ohne dass von aussen
+  // etwas anderes zu sehen war als "es passiert nichts".
+  if (wasAdvertisingPairingMode && hasStoredPairing(address))
+  {
+    Serial.println("[PAIR]  Controller bewirbt sich im Pairing-Modus, hat uns also");
+    Serial.println("[PAIR]  vergessen. Unser gespeicherter Schluessel ist damit wertlos.");
+    forgetStoredPairing(address);
   }
 
   ControllerSession *session = claimFreeSession(address);
@@ -796,6 +816,13 @@ static void connectToController(const NimBLEAddress &address)
   // Verschluesselungsversuch auf gut Glueck wuerde die Trennung ausloesen.
   if (applyStoredPairing(client, address) && !waitForEncryption(client))
   {
+    // Der gespeicherte LTK ist damit nachweislich falsch. Ihn liegen zu lassen
+    // heisst, beim naechsten Versuch wieder genau hier zu landen - und das
+    // endlos, weil der Controller sich ja weiter bewirbt. Also wegwerfen: der
+    // naechste Versuch laeuft dann unverschluesselt durch, so wie bei einem
+    // Controller, den wir noch nie gesehen haben.
+    forgetStoredPairing(address);
+
     // Halb verbunden weitermachen hilft niemandem: sauber trennen. Der
     // Fehlversuch zaehlt mit, sonst wuerde im Zweisekundentakt neu verbunden -
     // und der Controller zieht sich in seinen Cooldown zurueck.
@@ -1245,8 +1272,9 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
       return;
     }
 
-    pendingConnectAddress    = address;
-    hasPendingConnectAddress = true;
+    pendingConnectAddress          = address;
+    wasPendingConnectInPairingMode = isPairingMode;
+    hasPendingConnectAddress       = true;
     NimBLEDevice::getScan()->stop();
   }
 };
@@ -1294,9 +1322,10 @@ void connectPendingController()
     return;
   }
 
-  const NimBLEAddress address = pendingConnectAddress;
-  hasPendingConnectAddress    = false;
-  connectToController(address);
+  const NimBLEAddress address                 = pendingConnectAddress;
+  const bool          wasAdvertisingPairingMode = wasPendingConnectInPairingMode;
+  hasPendingConnectAddress                      = false;
+  connectToController(address, wasAdvertisingPairingMode);
 
   // Der Scan-Callback stoppt den Scan, bevor er die Adresse vormerkt.
   // connectToController hat aber mehrere fruehe Ausstiege (Session schon

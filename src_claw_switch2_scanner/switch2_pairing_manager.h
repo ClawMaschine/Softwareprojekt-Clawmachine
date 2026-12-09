@@ -49,6 +49,14 @@ void printStoredPairings();
 // im Controller selbst.
 void clearStoredPairings();
 
+// Loescht die Kopplung zu genau EINER Adresse, bei uns und im
+// Schluesselspeicher von NimBLE. Gebraucht, sobald ein gespeicherter LTK
+// nachweislich veraltet ist: ein Controller im Pairing-Modus hat jeden Host
+// vergessen, und eine gescheiterte Verschluesselung beweist es ebenfalls.
+// Bleibt der Schluessel dann liegen, laeuft jeder weitere Versuch in dieselbe
+// Verschluesselung und derselbe Kreis beginnt von vorn.
+void forgetStoredPairing(const NimBLEAddress &address);
+
 // Startet den Handshake fuer alle verbundenen Controller mit Befehlskanal.
 // Bewusst nur auf ausdruecklichen Wunsch (serielles Kommando 'p'): ein
 // Joy-Con hat genau einen Host. Nach dem Pairing verbindet er sich nicht mehr
