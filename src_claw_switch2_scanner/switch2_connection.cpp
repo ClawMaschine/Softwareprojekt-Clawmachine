@@ -1145,8 +1145,8 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
         if (hasKeyForThisController)
         {
           Serial.println("[SCAN]    -> Wir haben seinen Schluessel. Host-Adresse ist uns egal,");
-          Serial.println("[SCAN]       wir versuchen es trotzdem. Erst wenn die Verschluesselung");
-          Serial.println("[SCAN]       scheitert, ist 'x' und danach neu 'p' richtig.");
+          Serial.println("[SCAN]       wir versuchen es trotzdem. Scheitert die Verschluesselung,");
+          Serial.println("[SCAN]       wird der Schluessel von selbst verworfen.");
         }
         else
         {
