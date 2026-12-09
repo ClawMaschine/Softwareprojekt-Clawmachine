@@ -53,6 +53,13 @@ static constexpr uint32_t CONNECTION_CONSIDERED_GOOD_AFTER_MS = 10000;
 // lag. Zwei Sekunden merkt niemand, machen den Unterschied aber systematisch.
 static constexpr uint32_t RECONNECT_SETTLE_DELAY_MS = 2000;
 
+// Ein Controller, der auf einen fremden Host zeigt und zu dem wir keinen
+// Schluessel haben, bekommt nur noch in diesem Abstand einen Versuch. Nicht
+// gar keinen, weil ein stiller Totpunkt von aussen aussieht wie ein Defekt,
+// und nicht haeufiger, weil Fehlversuche den Controller in seinen Cooldown
+// treiben.
+static constexpr uint32_t FOREIGN_HOST_RETRY_INTERVAL_MS = 30000;
+
 // --- Unberuehrte Verbindungen trennen ---------------------------------------
 //
 // Ein daliegender Controller schickt weiter rund 30 Reports pro Sekunde. Das
@@ -95,6 +102,12 @@ struct DeviceRecord
   NimBLEAddress address;
   uint8_t       failedConnectCount;
   uint32_t      nextConnectAllowedAtMs;
+
+  // Eigene Wartezeit fuer den Versuch auf Verdacht bei fremdem Host. Bewusst
+  // getrennt von nextConnectAllowedAtMs: die dort gesetzte Wartezeit wird von
+  // einem Sync-Druck aufgehoben, diese hier nicht.
+  uint32_t      nextForeignHostAttemptAtMs;
+
   uint32_t      lastScanLogAtMs;
   bool          hasLoggedOnce;
 
@@ -154,6 +167,7 @@ static void initializeDeviceRecord(DeviceRecord &record, const NimBLEAddress &ad
   record.address                = address;
   record.failedConnectCount     = 0;
   record.nextConnectAllowedAtMs = 0;
+  record.nextForeignHostAttemptAtMs = 0;
   record.lastScanLogAtMs        = 0;
   record.hasLoggedOnce          = false;
   record.lastSeenAtMs           = millis();
@@ -1020,6 +1034,11 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
     const bool isAddressedToUs =
         hasHostAddress && isHostAddressOurs(&data[MANUFACTURER_DATA_HOST_ADDRESS_OFFSET]);
 
+    // Liegt zu diesem Controller ein LTK im NVS, wiegt das schwerer als das
+    // Host-Feld im Advertisement. Begruendung am Verbindungs-Gate weiter unten.
+    // Hier einmal abgefragt, weil Logtext und Gate dieselbe Antwort brauchen.
+    const bool hasKeyForThisController = hasStoredPairing(address);
+
     // Wechselt die Art des Advertisements, geht das sofort raus - sonst
     // verschluckt die Drosselung genau den Moment, in dem ein Sync-Druck
     // gewirkt hat, und man haelt die Taste ratlos noch einmal.
@@ -1085,18 +1104,23 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
       }
       else if (!isPairingMode)
       {
-        // Zeigt das Advertisement auf einen fremden Host, obwohl wir zu diesem
-        // Controller einen Schluessel haben, dann ist er anderswo neu
-        // gekoppelt worden. Unsere gespeicherte Kopplung ist damit wertlos -
-        // ohne diesen Hinweis sucht man den Fehler bei sich.
-        if (hasStoredPairing(address))
+        // Haben wir einen Schluessel zu diesem Controller, ist die fremde
+        // Host-Adresse kein Grund, ihn liegen zu lassen: das Feld hat sich als
+        // unzuverlaessig erwiesen (siehe Gate weiter unten). Der frueher hier
+        // stehende Rat, mit 'x' zu loeschen, war genau falsch - er wirft den
+        // einen Schluessel weg, mit dem die Wiederverbindung noch klappt.
+        if (hasKeyForThisController)
         {
-          Serial.println("[SCAN]    -> ACHTUNG: wir haben eine Kopplung zu diesem Controller,");
-          Serial.println("[SCAN]       er zeigt aber auf einen fremden Host. Er wurde an der");
-          Serial.println("[SCAN]       Switch neu gekoppelt - mit 'x' loeschen und neu 'p'.");
+          Serial.println("[SCAN]    -> Wir haben seinen Schluessel. Host-Adresse ist uns egal,");
+          Serial.println("[SCAN]       wir versuchen es trotzdem. Erst wenn die Verschluesselung");
+          Serial.println("[SCAN]       scheitert, ist 'x' und danach neu 'p' richtig.");
         }
-        Serial.println("[SCAN]    -> Sync-Taste LANG gedrueckt halten, bis die LEDs laufen.");
-        Serial.println("[SCAN]       Kurzer Tastendruck weckt ihn nur fuer seinen alten Host.");
+        else
+        {
+          Serial.println("[SCAN]    -> Kein Schluessel hinterlegt. Sync-Taste LANG gedrueckt");
+          Serial.println("[SCAN]       halten, bis die LEDs laufen, dann 'p'. Ein kurzer Druck");
+          Serial.println("[SCAN]       weckt ihn nur fuer seinen alten Host.");
+        }
       }
     }
 
@@ -1115,29 +1139,58 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
       return;
     }
 
-    // Verbunden wird in genau zwei Faellen: der Controller ist im Pairing-Modus
-    // (sucht einen neuen Host), oder sein Advertisement nennt UNSERE Adresse -
-    // dann hat er uns gespeichert und ein Tastendruck an ihm genuegt. Genau das
-    // ist der Weg, der den Sync-Druck nach dem ersten Koppeln erspart.
+    // Ohne weitere Pruefung verbunden wird in drei Faellen:
     //
-    // Zeigt das Advertisement auf einen fremden Host, wird nicht verbunden: der
-    // Controller wuerde uns abweisen, und jeder solche Fehlversuch zaehlt auf
-    // den dokumentierten Cooldown ein, der ihn danach minutenlang gar nicht
-    // mehr reagieren laesst.
-    if (!isPairingMode && !isAddressedToUs)
+    //   - der Controller ist im Pairing-Modus und sucht einen neuen Host
+    //   - sein Advertisement nennt UNSERE Adresse, er hat uns also gespeichert
+    //   - wir haben einen LTK zu ihm im NVS
+    //
+    // Der dritte Fall ist neu und der wichtigste. Vorher entschied allein das
+    // Host-Feld im Advertisement, und ein gespeicherter Schluessel zaehlte
+    // nicht - mit der Folge, dass ein laengst gekoppelter Controller gar keinen
+    // Versuch mehr bekam, sobald er einmal auf eine fremde Adresse zeigte. Das
+    // Feld ist dafuer zu unzuverlaessig: der linke Joy-Con war nachweislich mit
+    // uns gekoppelt und sendete trotzdem Nullen, und zwei Controller desselben
+    // Aufbaus nannten zwei verschiedene fremde Hosts. Ob der Schluessel noch
+    // passt, entscheidet ohnehin waitForEncryption() sauber und mit klarer
+    // Meldung - das ist die belastbare Pruefung, nicht das Advertisement.
+    const bool mayConnectWithoutThrottle =
+        isPairingMode || isAddressedToUs || hasKeyForThisController;
+
+    // Fremder Host UND kein Schluessel: nicht mehr stillschweigend aufgeben,
+    // aber auch nicht haemmern. Ein Versuch je FOREIGN_HOST_RETRY_INTERVAL_MS
+    // genuegt. Weist der Controller uns wirklich ab (reason=574), uebernimmt
+    // registerFailedConnectAttempt() mit dem bestehenden Backoff; der
+    // dokumentierte Cooldown bleibt damit ausgeschlossen.
+    if (!mayConnectWithoutThrottle)
     {
-      if (!shouldForceNextConnect)
+      if (shouldForceNextConnect)
       {
+        // Einmalig: Drosselung und Wartezeit beiseite, weil es eine
+        // ausdrueckliche Nutzeraktion ist - wie ein frischer Sync-Druck.
+        shouldForceNextConnect         = false;
+        record->failedConnectCount     = 0;
+        record->nextConnectAllowedAtMs = 0;
+        Serial.println("[SCAN]    -> 'f': Versuche trotz fremder Host-Adresse.");
+        Serial.println("[SCAN]       reason=574 hiesse, er weist uns wirklich ab.");
+      }
+      else if (record->nextForeignHostAttemptAtMs != 0 &&
+               static_cast<int32_t>(nowMs - record->nextForeignHostAttemptAtMs) < 0)
+      {
+        if (shouldLogAdvertisement)
+        {
+          Serial.printf("[SCAN]    -> fremder Host und kein Schluessel, naechster Versuch in %u s.\n",
+                        static_cast<unsigned>(
+                            (record->nextForeignHostAttemptAtMs - nowMs) / 1000 + 1));
+        }
         return;
       }
-
-      // Einmalig: Filter und Wartezeit beiseite, weil es eine ausdrueckliche
-      // Nutzeraktion ist - wie ein frischer Sync-Druck.
-      shouldForceNextConnect         = false;
-      record->failedConnectCount     = 0;
-      record->nextConnectAllowedAtMs = 0;
-      Serial.println("[SCAN]    -> 'f': Versuche trotz fremder Host-Adresse.");
-      Serial.println("[SCAN]       reason=574 hiesse, er weist uns wirklich ab.");
+      else
+      {
+        record->nextForeignHostAttemptAtMs = nowMs + FOREIGN_HOST_RETRY_INTERVAL_MS;
+        Serial.println("[SCAN]    -> Fremder Host, kein Schluessel: ein Versuch auf Verdacht.");
+        Serial.println("[SCAN]       reason=574 hiesse, er weist uns wirklich ab.");
+      }
     }
 
     // Frischer Sync-Tastendruck ist eine bewusste Nutzeraktion: Backoff aus
