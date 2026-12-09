@@ -237,7 +237,13 @@ static DeviceRecord *findOrCreateDeviceRecord(const NimBLEAddress &address)
 
 // --- Unberuehrte Verbindungen trennen ---------------------------------------
 
-static bool isIdleDisconnectOn = true;
+// Standardmaessig AUS. Das Trennen schont Akku und Antenne, aber es kostet
+// genau das, was wichtiger ist: ein getrennter Controller kommt erst nach
+// einem Tastendruck zurueck, und davor liegen noch
+// IDLE_RECONNECT_SUPPRESSION_MS Sperre plus der komplette Verbindungsaufbau.
+// Von aussen sieht das aus wie "der Controller geht nicht". Mit 'i'
+// zuschaltbar, wenn der Akkuverbrauch gemessen werden soll.
+static bool isIdleDisconnectOn = false;
 
 void setIdleDisconnectEnabled(bool isEnabled)
 {
