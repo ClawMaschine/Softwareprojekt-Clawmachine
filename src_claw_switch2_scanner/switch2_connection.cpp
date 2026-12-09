@@ -99,6 +99,22 @@ struct DeviceRecord
   uint32_t      lastScanLogAtMs;
   bool          hasLoggedOnce;
 
+  // Eigene Drossel-Zeitmarke fuer zu kurze Herstellerdaten. Vorher teilte sich
+  // dieser Zweig lastScanLogAtMs mit dem normalen: hatte das vollstaendige
+  // Advertisement gerade geloggt, verschwand ein kurzes innerhalb von fuenf
+  // Sekunden spurlos. Wenn der Pairing-Modus ein kuerzeres Advertisement
+  // schickt, sieht genau das aus wie "der Sync-Druck bewirkt nichts".
+  uint32_t      lastShortDataLogAtMs;
+  bool          hasLoggedShortDataOnce;
+
+  // Laenge und Host-Adresse des letzten Advertisements. Aendert sich eine der
+  // beiden, geht die Zeile sofort raus und nicht erst nach Ablauf der
+  // Drosselung: daran und nur daran laesst sich ablesen, ob ein Sync-Druck
+  // ueberhaupt etwas am Geraet ausgeloest hat.
+  size_t        lastManufacturerDataLength;
+  uint8_t       lastHostAddress[MANUFACTURER_DATA_HOST_ADDRESS_LENGTH];
+  bool          hasLastHostAddress;
+
   // Wann wurde das Geraet zuletzt gesehen bzw. verbunden? Das erste fuer die
   // Platzverwaltung, das zweite fuer die Beurteilung der Standzeit.
   uint32_t      lastSeenAtMs;
@@ -157,6 +173,11 @@ static void initializeDeviceRecord(DeviceRecord &record, const NimBLEAddress &ad
   record.nextConnectAllowedAtMs = 0;
   record.lastScanLogAtMs        = 0;
   record.hasLoggedOnce          = false;
+  record.lastShortDataLogAtMs   = 0;
+  record.hasLoggedShortDataOnce = false;
+  record.lastManufacturerDataLength = 0;
+  record.hasLastHostAddress     = false;
+  memset(record.lastHostAddress, 0, sizeof(record.lastHostAddress));
   record.lastSeenAtMs           = millis();
   record.connectedAtMs          = 0;
   record.isConnected            = false;
@@ -1004,21 +1025,41 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
     // Advertisements kommen mehrmals pro Sekunde. Ungedrosselt laeuft der
     // UART-Puffer ueber und die Zeilen verschachteln sich ineinander.
     const uint32_t nowMs = millis();
-    // Gilt nur fuer den Fall unten, dass die Daten zu kurz sind. Das richtige
-    // Advertisement hat weiter unten seine eigene Drosselung, die ein
-    // Wechseln der Art durchlaesst.
+
+    // Hat sich die Laenge der Herstellerdaten geaendert, geht das sofort raus.
+    // Ein Wechsel der Laenge ist der einzige Hinweis darauf, dass der
+    // Controller ein anderes Advertisement schickt als bisher - und damit
+    // darauf, dass ein Sync-Druck gewirkt hat.
+    const bool hasManufacturerDataLengthChanged =
+        record->lastManufacturerDataLength != manufacturerData.size();
+    if (hasManufacturerDataLengthChanged && record->lastManufacturerDataLength != 0)
+    {
+      Serial.printf("[SCAN]  %s: MfgData-Laenge %u -> %u Bytes\n",
+                    address.toString().c_str(),
+                    static_cast<unsigned>(record->lastManufacturerDataLength),
+                    static_cast<unsigned>(manufacturerData.size()));
+    }
+    record->lastManufacturerDataLength = manufacturerData.size();
+
+    // Eigene Drosselung, nicht die des vollstaendigen Advertisements.
     const bool shouldLogShortData =
-        !record->hasLoggedOnce || (nowMs - record->lastScanLogAtMs) >= SCAN_LOG_INTERVAL_MS;
+        hasManufacturerDataLengthChanged || !record->hasLoggedShortDataOnce ||
+        (nowMs - record->lastShortDataLogAtMs) >= SCAN_LOG_INTERVAL_MS;
 
     if (manufacturerData.size() < MANUFACTURER_DATA_MINIMUM_LENGTH)
     {
       if (shouldLogShortData)
       {
-        record->lastScanLogAtMs = nowMs;
-        record->hasLoggedOnce   = true;
-        Serial.printf("[SCAN]  Nintendo-Geraet %s: MfgData zu kurz (%u Bytes)\n",
+        record->lastShortDataLogAtMs   = nowMs;
+        record->hasLoggedShortDataOnce = true;
+        Serial.printf("[SCAN]  Nintendo-Geraet %s: MfgData zu kurz (%u Bytes): ",
                       address.toString().c_str(),
                       static_cast<unsigned>(manufacturerData.size()));
+        // Die Bytes mitausgeben: ein kuerzeres Advertisement im Pairing-Modus
+        // waere hier zu erkennen, und ohne die Bytes bleibt es eine Sackgasse.
+        printHexBytes(reinterpret_cast<const uint8_t *>(manufacturerData.data()),
+                      manufacturerData.size());
+        Serial.println();
       }
       return;
     }
@@ -1079,6 +1120,23 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
                         : (isPairingMode ? AdvertisementKind::PairingMode
                                          : AdvertisementKind::ForeignHost);
 
+    // Auch eine geaenderte Host-Adresse geht sofort raus. Die Art des
+    // Advertisements kann dabei gleich bleiben (fremder Host -> anderer fremder
+    // Host), und genau dieser Fall ging in der Drosselung unter.
+    const uint8_t *advertisedHostAddress = &data[MANUFACTURER_DATA_HOST_ADDRESS_OFFSET];
+    const bool     hasHostAddressChanged =
+        !record->hasLastHostAddress ||
+        memcmp(record->lastHostAddress, advertisedHostAddress,
+               MANUFACTURER_DATA_HOST_ADDRESS_LENGTH) != 0;
+    if (hasHostAddressChanged && record->hasLastHostAddress)
+    {
+      Serial.printf("[SCAN]  %s: Host-Adresse im Advertisement hat sich geaendert.\n",
+                    address.toString().c_str());
+    }
+    memcpy(record->lastHostAddress, advertisedHostAddress,
+           MANUFACTURER_DATA_HOST_ADDRESS_LENGTH);
+    record->hasLastHostAddress = true;
+
     if (advertisementKind != record->lastAdvertisementKind)
     {
       if (record->lastAdvertisementKind != AdvertisementKind::Unknown)
@@ -1095,6 +1153,7 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
 
     const bool shouldLogAdvertisement =
         isVerboseScanActive() || !record->hasLoggedOnce ||
+        hasHostAddressChanged || hasManufacturerDataLengthChanged ||
         (nowMs - record->lastScanLogAtMs) >= SCAN_LOG_INTERVAL_MS;
 
     if (shouldLogAdvertisement)
