@@ -293,6 +293,20 @@ static void handlePairingCommandFromWebsite(const char *command)
 // Kopplungsfensters aendert sich der Countdown ohnehin jede Sekunde.
 static void publishPairingStateIfChanged()
 {
+  // Nicht in jedem Schleifendurchlauf: das waeren bei delay(10) rund hundert
+  // Mal pro Sekunde ein 512-Byte-snprintf samt Vergleich, und diese Firmware
+  // hat schon genug Arbeit zwischen zwei BLE-Verbindungsereignissen. Ein
+  // halbsekuendlicher Blick genuegt, der Countdown laeuft ohnehin in Sekunden.
+  static constexpr uint32_t PAIRING_STATE_CHECK_INTERVAL_MS = 500;
+  static uint32_t           lastCheckedAtMs                 = 0;
+
+  const uint32_t nowMs = millis();
+  if (nowMs - lastCheckedAtMs < PAIRING_STATE_CHECK_INTERVAL_MS)
+  {
+    return;
+  }
+  lastCheckedAtMs = nowMs;
+
   char storedAddresses[4][PAIRING_ADDRESS_TEXT_LENGTH];
   const size_t storedCount =
       listStoredPairings(storedAddresses, sizeof(storedAddresses) / sizeof(storedAddresses[0]));
