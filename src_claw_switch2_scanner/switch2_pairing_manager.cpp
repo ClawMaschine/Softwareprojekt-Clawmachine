@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <nvs.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Fuer die gespeicherte Kopplung wird der NimBLE-Host direkt angesprochen:
@@ -22,14 +24,18 @@ static Preferences pairingStorage;
 
 static constexpr const char *PAIRING_STORAGE_NAMESPACE = "switch2";
 
-// Die Arduino-Preferences-API kann Schluessel nicht aufzaehlen. Damit sich
-// nachsehen und loeschen laesst, was gespeichert ist, wird die Liste der
-// gekoppelten Adressen unter einem festen Schluessel mitgefuehrt - als rohe
-// 6-Byte-Adressen hintereinander. Vier Plaetze reichen fuer zwei Joy-Cons mit
-// Luft; der Name beginnt mit einem Unterstrich, damit er nie mit einer
-// Adresshexkette kollidiert.
-static constexpr const char *PAIRED_ADDRESS_LIST_KEY   = "_paired";
-static constexpr size_t      MAXIMUM_STORED_PAIRINGS   = 4;
+// Die Arduino-Preferences-API kann Schluessel nicht aufzaehlen. Frueher wurde
+// deshalb eine eigene Adressliste unter "_paired" mitgefuehrt - und genau die
+// lief auseinander: fehlte die Liste, waehrend ein LTK noch im Namensraum
+// stand, meldete 'k' "keine gespeicherte Kopplung", der Scan dagegen "wir
+// haben seinen Schluessel", und 'x' hat den verwaisten Schluessel nie
+// angefasst, weil es nur die gelisteten Adressen loeschte. Der Schluessel
+// blieb damit fuer immer liegen.
+//
+// Die darunterliegende NVS-Schnittstelle kann aufzaehlen. Damit ist die Liste
+// ueberfluessig: gespeichert ist genau das, was im Namensraum steht, und beide
+// Ansichten koennen nicht mehr voneinander abweichen.
+static constexpr size_t MAXIMUM_STORED_PAIRINGS = 4;
 
 // Ein nur lesender Preferences-Zugriff auf einen Namensraum, den es noch nicht
 // gibt, scheitert mit "nvs_open failed: NOT_FOUND" - und die Arduino-Huelle
@@ -59,57 +65,57 @@ static void buildStorageKey(const NimBLEAddress &address, char *keyBuffer, size_
   buildStorageKeyFromBytes(address.getVal(), keyBuffer, keyBufferLength);
 }
 
-// Anzahl der gelesenen Adressen. buffer muss MAXIMUM_STORED_PAIRINGS Adressen
-// aufnehmen koennen.
-static size_t loadPairedAddressList(uint8_t *buffer)
+// Umkehrung von buildStorageKeyFromBytes: aus der Hexkette eines
+// NVS-Schluessels die rohe Adresse zurueckgewinnen. Schluessel, die nicht
+// diesem Muster folgen, gehoeren nicht uns und werden uebersprungen.
+static bool parseAddressFromStorageKey(const char *storageKey, uint8_t *addressBytes)
 {
-  pairingStorage.begin(PAIRING_STORAGE_NAMESPACE, true);
-  // isKey() zuerst, aus demselben Grund wie in loadLongTermKey: auf einem
-  // frischen Board gibt es die Liste noch nicht, und getBytes() wuerde das
-  // als Fehler protokollieren.
-  const size_t readBytes =
-      pairingStorage.isKey(PAIRED_ADDRESS_LIST_KEY)
-          ? pairingStorage.getBytes(PAIRED_ADDRESS_LIST_KEY, buffer,
-                                    MAXIMUM_STORED_PAIRINGS * BLUETOOTH_ADDRESS_LENGTH)
-          : 0;
-  pairingStorage.end();
+  if (strlen(storageKey) != BLUETOOTH_ADDRESS_LENGTH * 2)
+  {
+    return false;
+  }
 
-  return readBytes / BLUETOOTH_ADDRESS_LENGTH;
+  for (size_t i = 0; i < BLUETOOTH_ADDRESS_LENGTH; i++)
+  {
+    const char byteText[3] = {storageKey[i * 2], storageKey[i * 2 + 1], '\0'};
+    char      *parseEnd    = nullptr;
+    const unsigned long value = strtoul(byteText, &parseEnd, 16);
+    if (parseEnd != byteText + 2)
+    {
+      return false;
+    }
+    // buildStorageKeyFromBytes schreibt die Adresse von hinten nach vorn.
+    addressBytes[BLUETOOTH_ADDRESS_LENGTH - 1 - i] = static_cast<uint8_t>(value);
+  }
+  return true;
 }
 
-// Haelt die Adressliste aktuell. Eine schon gelistete Adresse wird nicht
-// doppelt eingetragen, damit erneutes Koppeln die Liste nicht fuellt.
-static void rememberPairedAddress(const NimBLEAddress &address)
+// Alle tatsaechlich gespeicherten Kopplungen einsammeln. buffer muss
+// MAXIMUM_STORED_PAIRINGS Adressen aufnehmen koennen.
+static size_t collectStoredPairingAddresses(uint8_t *buffer)
 {
-  uint8_t addressList[MAXIMUM_STORED_PAIRINGS * BLUETOOTH_ADDRESS_LENGTH] = {0};
-  size_t  addressCount = loadPairedAddressList(addressList);
+  size_t addressCount = 0;
 
-  for (size_t i = 0; i < addressCount; i++)
+  nvs_iterator_t iterator = nullptr;
+  esp_err_t      result =
+      nvs_entry_find("nvs", PAIRING_STORAGE_NAMESPACE, NVS_TYPE_BLOB, &iterator);
+
+  while (result == ESP_OK && addressCount < MAXIMUM_STORED_PAIRINGS)
   {
-    if (memcmp(&addressList[i * BLUETOOTH_ADDRESS_LENGTH], address.getVal(),
-               BLUETOOTH_ADDRESS_LENGTH) == 0)
+    nvs_entry_info_t entryInfo;
+    nvs_entry_info(iterator, &entryInfo);
+
+    if (parseAddressFromStorageKey(entryInfo.key,
+                                   &buffer[addressCount * BLUETOOTH_ADDRESS_LENGTH]))
     {
-      return;
+      addressCount++;
     }
+
+    result = nvs_entry_next(&iterator);
   }
 
-  if (addressCount >= MAXIMUM_STORED_PAIRINGS)
-  {
-    // Aeltesten Eintrag verdraengen: der Platz ist begrenzt, und die zuletzt
-    // gekoppelten Controller sind die, die gebraucht werden.
-    memmove(addressList, &addressList[BLUETOOTH_ADDRESS_LENGTH],
-            (MAXIMUM_STORED_PAIRINGS - 1) * BLUETOOTH_ADDRESS_LENGTH);
-    addressCount = MAXIMUM_STORED_PAIRINGS - 1;
-  }
-
-  memcpy(&addressList[addressCount * BLUETOOTH_ADDRESS_LENGTH], address.getVal(),
-         BLUETOOTH_ADDRESS_LENGTH);
-  addressCount++;
-
-  pairingStorage.begin(PAIRING_STORAGE_NAMESPACE, false);
-  pairingStorage.putBytes(PAIRED_ADDRESS_LIST_KEY, addressList,
-                          addressCount * BLUETOOTH_ADDRESS_LENGTH);
-  pairingStorage.end();
+  nvs_release_iterator(iterator);
+  return addressCount;
 }
 
 static void storeLongTermKey(const NimBLEAddress &address, const uint8_t *longTermKey)
@@ -120,8 +126,6 @@ static void storeLongTermKey(const NimBLEAddress &address, const uint8_t *longTe
   pairingStorage.begin(PAIRING_STORAGE_NAMESPACE, false);
   const size_t written = pairingStorage.putBytes(storageKey, longTermKey, PAIRING_KEY_LENGTH);
   pairingStorage.end();
-
-  rememberPairedAddress(address);
 
   Serial.printf("[PAIR]  LTK unter '%s' gespeichert (%u Byte).\n",
                 storageKey, static_cast<unsigned>(written));
@@ -156,7 +160,7 @@ bool hasStoredPairing(const NimBLEAddress &address)
 void printStoredPairings()
 {
   uint8_t      addressList[MAXIMUM_STORED_PAIRINGS * BLUETOOTH_ADDRESS_LENGTH] = {0};
-  const size_t addressCount = loadPairedAddressList(addressList);
+  const size_t addressCount = collectStoredPairingAddresses(addressList);
 
   if (addressCount == 0)
   {
@@ -175,9 +179,8 @@ void printStoredPairings()
 
     uint8_t      longTermKey[PAIRING_KEY_LENGTH];
     pairingStorage.begin(PAIRING_STORAGE_NAMESPACE, true);
-    // Auch hier isKey() zuerst: genau der Fall "Adresse gelistet, LTK fehlt"
-    // wird unten gemeldet, und er soll als Hinweis erscheinen und nicht als
-    // Fehlerzeile der Preferences-Huelle.
+    // Auch hier isKey() zuerst, damit eine fehlende oder verkuerzte Ablage als
+    // Hinweis erscheint und nicht als Fehlerzeile der Preferences-Huelle.
     const size_t keyLength =
         pairingStorage.isKey(storageKey)
             ? pairingStorage.getBytes(storageKey, longTermKey, PAIRING_KEY_LENGTH)
@@ -213,17 +216,13 @@ void clearStoredPairings()
   }
 
   uint8_t      addressList[MAXIMUM_STORED_PAIRINGS * BLUETOOTH_ADDRESS_LENGTH] = {0};
-  const size_t addressCount = loadPairedAddressList(addressList);
+  const size_t addressCount = collectStoredPairingAddresses(addressList);
 
+  // Den ganzen Namensraum leeren statt einzelne Schluessel: nur so verschwindet
+  // auch, was die Aufzaehlung nicht als Adresse erkennt. 'x' soll heissen, dass
+  // danach wirklich nichts mehr liegt.
   pairingStorage.begin(PAIRING_STORAGE_NAMESPACE, false);
-  for (size_t i = 0; i < addressCount; i++)
-  {
-    char storageKey[16];
-    buildStorageKeyFromBytes(&addressList[i * BLUETOOTH_ADDRESS_LENGTH],
-                             storageKey, sizeof(storageKey));
-    pairingStorage.remove(storageKey);
-  }
-  pairingStorage.remove(PAIRED_ADDRESS_LIST_KEY);
+  pairingStorage.clear();
   pairingStorage.end();
 
   Serial.printf("[PAIR]  %u Kopplung(en) aus unserem Speicher geloescht.\n",
