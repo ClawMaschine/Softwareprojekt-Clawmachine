@@ -157,6 +157,39 @@ bool hasStoredPairing(const NimBLEAddress &address)
   return loadLongTermKey(address, longTermKey);
 }
 
+size_t listStoredPairings(char addressTexts[][PAIRING_ADDRESS_TEXT_LENGTH],
+                          size_t maximumCount)
+{
+  uint8_t      addressList[MAXIMUM_STORED_PAIRINGS * BLUETOOTH_ADDRESS_LENGTH] = {0};
+  const size_t addressCount = collectStoredPairingAddresses(addressList);
+
+  size_t written = 0;
+  for (size_t i = 0; i < addressCount && written < maximumCount; i++)
+  {
+    const uint8_t *addressBytes = &addressList[i * BLUETOOTH_ADDRESS_LENGTH];
+    snprintf(addressTexts[written], PAIRING_ADDRESS_TEXT_LENGTH,
+             "%02x:%02x:%02x:%02x:%02x:%02x",
+             addressBytes[5], addressBytes[4], addressBytes[3],
+             addressBytes[2], addressBytes[1], addressBytes[0]);
+    written++;
+  }
+  return written;
+}
+
+// Gegenstueck zur Textausgabe oben. NimBLEAddress nimmt genau dieses Format
+// entgegen, der Umweg ueber eigenes Parsen waere eine zweite Fehlerquelle.
+bool forgetStoredPairingByText(const char *addressText)
+{
+  if (addressText == nullptr || strlen(addressText) != PAIRING_ADDRESS_TEXT_LENGTH - 1)
+  {
+    return false;
+  }
+
+  const NimBLEAddress address(std::string(addressText), BLE_ADDR_PUBLIC);
+  forgetStoredPairing(address);
+  return true;
+}
+
 void printStoredPairings()
 {
   uint8_t      addressList[MAXIMUM_STORED_PAIRINGS * BLUETOOTH_ADDRESS_LENGTH] = {0};

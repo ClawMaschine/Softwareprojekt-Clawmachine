@@ -14,6 +14,18 @@ static constexpr const char *JOYCON_CONTROL_TOPIC = "clawmachine/player_input/jo
 // Konstante statt zweier Literale, die auseinanderlaufen koennen.
 static constexpr const char *CLAW_SWITCH2_SCANNER_CLIENT_ID = "claw_switch2_scanner";
 
+// Website -> Scanner und zurueck. Namensschema wie die uebrigen Geraetetopics
+// (siehe device_topic() in python_server/clawmachine/topics.py).
+static constexpr const char *PAIRING_COMMAND_TOPIC =
+    "clawmachine/claw_switch2_scanner/pairing/command";
+static constexpr const char *PAIRING_STATE_TOPIC =
+    "clawmachine/claw_switch2_scanner/pairing/state";
+
+// Laengster erwarteter Befehl ist "forget:aa:bb:cc:dd:ee:ff".
+static constexpr size_t MAXIMUM_PAIRING_COMMAND_LENGTH = 48;
+
+static void (*pairingCommandHandler)(const char *command) = nullptr;
+
 // Reine Wertaenderungen innerhalb einer Bewegung werden erst ab dieser
 // Aenderung (gegenueber dem zuletzt gesendeten Wert) gesendet, damit
 // Stickrauschen keine Nachrichten und keine Geschwindigkeitsspruenge am Motor
@@ -65,7 +77,36 @@ static void onMqttMessage(char *topic, uint8_t *payload, unsigned int length)
   if (strcmp(topic, endstopStateTopic()) == 0)
   {
     handleEndstopStateMessage(payload, length);
+    return;
   }
+
+  if (strcmp(topic, PAIRING_COMMAND_TOPIC) == 0 && pairingCommandHandler != nullptr)
+  {
+    // PubSubClient liefert den Payload ohne Nullterminierung. Kopieren statt
+    // am Puffer der Library herumzuschreiben.
+    char command[MAXIMUM_PAIRING_COMMAND_LENGTH];
+    const size_t usableLength =
+        length < sizeof(command) - 1 ? length : sizeof(command) - 1;
+    memcpy(command, payload, usableLength);
+    command[usableLength] = '\0';
+
+    Serial.printf("[PAIR]  Befehl von der Website: '%s'\n", command);
+    pairingCommandHandler(command);
+  }
+}
+
+void setPairingCommandHandler(void (*handler)(const char *command))
+{
+  pairingCommandHandler = handler;
+}
+
+void publishPairingState(const char *payloadJson)
+{
+  if (!isNetworkOutputOn)
+  {
+    return;
+  }
+  mqttConnection.publish(PAIRING_STATE_TOPIC, payloadJson, true);
 }
 
 void beginControlOutput()
@@ -75,6 +116,7 @@ void beginControlOutput()
   mqttConnection.setMessageCallback(onMqttMessage);
   mqttConnection.begin();
   mqttConnection.subscribe(endstopStateTopic());
+  mqttConnection.subscribe(PAIRING_COMMAND_TOPIC);
 }
 
 void maintainControlOutput()

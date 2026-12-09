@@ -31,6 +31,23 @@
 void beginControlOutput();
 void maintainControlOutput();
 
+// --- Kopplungen fernsteuern -------------------------------------------------
+//
+// Der Verwalter richtet Controller ueber die Website ein, nicht ueber die
+// serielle Konsole: an der Maschine haengt kein Monitor. Dieses Modul besitzt
+// die MQTT-Verbindung, deshalb haengt hier das Abonnement.
+//
+// Ausgewertet wird der Befehl aber NICHT hier. Dafuer zustaendig sind
+// switch2_connection und switch2_pairing_manager, und die liegen in der
+// Schichtung ueber diesem Modul - ein Aufruf von hier aus waere eine
+// Rueckwaertskante. Verdrahtet wird in main.cpp, genau wie bei den seriellen
+// Kommandos.
+void setPairingCommandHandler(void (*handler)(const char *command));
+
+// Zustand fuer die Website. Retained, damit eine frisch geladene Seite sofort
+// etwas sieht statt auf die naechste Aenderung zu warten.
+void publishPairingState(const char *payloadJson);
+
 // --- Offline-Modus ----------------------------------------------------------
 //
 // Zum Testen ohne Broker (serielles Kommando 'm'). Aus heisst: WiFi wird ganz

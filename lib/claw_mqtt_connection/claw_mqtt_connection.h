@@ -20,7 +20,10 @@ public:
   void maintainConnection();
   void setMessageCallback(void (*callback)(char *, uint8_t *, unsigned int));
   void subscribe(const char *topic);
-  void publish(const char *topic, const char *payload);
+  // isRetained: der Broker haelt die Nachricht fest, sodass eine frisch
+  // geladene Website den Zustand sofort bekommt statt auf die naechste
+  // Aenderung zu warten.
+  void publish(const char *topic, const char *payload, bool isRetained = false);
   bool isMqttConnected();
 
 private:

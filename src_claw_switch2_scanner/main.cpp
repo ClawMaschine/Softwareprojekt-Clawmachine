@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <string.h>
 
 #include "joycon_control_output.h"
 #include "joycon_power_status.h"
@@ -245,6 +246,102 @@ static void handleSerialCommands()
   }
 }
 
+// --- Kopplungen von der Website aus steuern ---------------------------------
+//
+// Dieselben Aktionen wie die seriellen Kommandos 'n', 'x', 'P', nur ueber
+// MQTT. Bewusst hier und nicht in joycon_control_output: dieses Modul besitzt
+// die MQTT-Verbindung, darf aber switch2_connection und
+// switch2_pairing_manager nicht kennen - die liegen in der Schichtung
+// darueber. main.cpp ist die Verdrahtungsebene, genau wie bei 'x'.
+
+static void handlePairingCommandFromWebsite(const char *command)
+{
+  if (strcmp(command, "pair") == 0)
+  {
+    startPairingWindow();
+    return;
+  }
+
+  if (strcmp(command, "forget_all") == 0)
+  {
+    clearStoredPairings();
+    forgetTrackedDevices();
+    return;
+  }
+
+  if (strncmp(command, "forget:", 7) == 0)
+  {
+    if (!forgetStoredPairingByText(command + 7))
+    {
+      Serial.printf("[PAIR]  '%s' ist keine brauchbare Adresse.\n", command + 7);
+    }
+    return;
+  }
+
+  if (strcmp(command, "auto:on") == 0 || strcmp(command, "auto:off") == 0)
+  {
+    setAutomaticPairingEnabled(strcmp(command, "auto:on") == 0);
+    return;
+  }
+
+  Serial.printf("[PAIR]  Unbekannter Befehl '%s'. Bekannt: pair, forget:<mac>,\n", command);
+  Serial.println("[PAIR]  forget_all, auto:on, auto:off.");
+}
+
+// Zustand fuer die Website. Nur bei Aenderung senden, sonst waere das bei
+// jedem Schleifendurchlauf eine Nachricht - und waehrend eines offenen
+// Kopplungsfensters aendert sich der Countdown ohnehin jede Sekunde.
+static void publishPairingStateIfChanged()
+{
+  char storedAddresses[4][PAIRING_ADDRESS_TEXT_LENGTH];
+  const size_t storedCount =
+      listStoredPairings(storedAddresses, sizeof(storedAddresses) / sizeof(storedAddresses[0]));
+
+  char payload[512];
+  size_t written = snprintf(payload, sizeof(payload),
+                            "{\"pairingWindowSecondsLeft\":%u,\"automaticPairing\":%s,\"stored\":[",
+                            static_cast<unsigned>(pairingWindowSecondsLeft()),
+                            isAutomaticPairingEnabled() ? "true" : "false");
+
+  for (size_t i = 0; i < storedCount && written < sizeof(payload); i++)
+  {
+    written += snprintf(payload + written, sizeof(payload) - written, "%s\"%s\"",
+                        i == 0 ? "" : ",", storedAddresses[i]);
+  }
+
+  written += snprintf(payload + written, sizeof(payload) - written, "],\"connected\":[");
+
+  bool hasWrittenController = false;
+  for (size_t i = 0; i < MAXIMUM_CONTROLLER_SESSIONS && written < sizeof(payload); i++)
+  {
+    const ControllerSession &session = controllerSessions[i];
+    if (!session.isInUse)
+    {
+      continue;
+    }
+
+    const char *name = session.specificReportTracker.controllerName;
+    written += snprintf(payload + written, sizeof(payload) - written,
+                        "%s{\"address\":\"%s\",\"name\":\"%s\",\"batteryPercent\":%d}",
+                        hasWrittenController ? "," : "",
+                        session.address.toString().c_str(),
+                        name != nullptr ? name : "Controller",
+                        knownBatteryPercent(i));
+    hasWrittenController = true;
+  }
+
+  snprintf(payload + written, sizeof(payload) - written, "]}");
+
+  static char lastPublishedPayload[512] = {0};
+  if (strcmp(payload, lastPublishedPayload) == 0)
+  {
+    return;
+  }
+  snprintf(lastPublishedPayload, sizeof(lastPublishedPayload), "%s", payload);
+
+  publishPairingState(payload);
+}
+
 // --- Setup / Loop -----------------------------------------------------------
 
 void setup()
@@ -257,6 +354,7 @@ void setup()
   printHelp();
 
   beginControlOutput();
+  setPairingCommandHandler(handlePairingCommandFromWebsite);
 
   beginControllerConnections();
 
@@ -294,6 +392,7 @@ void loop()
   maintainControlOutput();
   publishPendingControlState();
   publishPendingPowerStatus();
+  publishPairingStateIfChanged();
   sendPendingVibration();
   advancePairingSessions();
   disconnectIdleControllers();

@@ -22,6 +22,20 @@ struct PowerStatusSlot
 
 static PowerStatusSlot powerStatusSlots[MAXIMUM_CONTROLLER_SESSIONS];
 
+int knownBatteryPercent(size_t sessionIndex)
+{
+  if (sessionIndex >= MAXIMUM_CONTROLLER_SESSIONS)
+  {
+    return -1;
+  }
+  const PowerStatusSlot &slot = powerStatusSlots[sessionIndex];
+  if (!slot.isInUse || !slot.latestState.isKnown)
+  {
+    return -1;
+  }
+  return slot.latestState.batteryPercent;
+}
+
 void updatePowerStatus(size_t      sessionIndex,
                        const char *controllerName,
                        const char *address,

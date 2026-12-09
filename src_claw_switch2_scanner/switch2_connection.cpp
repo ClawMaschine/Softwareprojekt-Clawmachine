@@ -377,6 +377,15 @@ bool isPairingWindowActive()
   return false;
 }
 
+uint32_t pairingWindowSecondsLeft()
+{
+  if (!isPairingWindowActive())
+  {
+    return 0;
+  }
+  return (pairingWindowUntilMs - millis()) / 1000 + 1;
+}
+
 void startPairingWindow()
 {
   pairingWindowUntilMs = millis() + PAIRING_WINDOW_MS;

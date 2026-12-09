@@ -42,3 +42,7 @@ void printPowerStatusNow();
 // Beim Verbindungsverlust aufrufen. Ohne das waere der naechste Stand nach dem
 // Wiederverbinden "unveraendert" und wuerde nicht gemeldet.
 void clearPowerStatus(size_t sessionIndex);
+
+// Letzter bekannter Akkustand in Prozent, -1 wenn fuer diesen Platz noch
+// keiner angekommen ist. Fuer den Zustandsbericht an die Website.
+int knownBatteryPercent(size_t sessionIndex);

@@ -45,6 +45,17 @@ bool hasStoredPairing(const NimBLEAddress &address);
 // der nicht klappt, ist das die erste Frage.
 void printStoredPairings();
 
+// Dasselbe als Daten statt als Text, fuer den Zustandsbericht an die Website.
+// Schreibt je Kopplung eine Adresse als "aa:bb:cc:dd:ee:ff" und liefert die
+// Anzahl. Jeder Puffer muss mindestens PAIRING_ADDRESS_TEXT_LENGTH fassen.
+static constexpr size_t PAIRING_ADDRESS_TEXT_LENGTH = 18;
+size_t listStoredPairings(char addressTexts[][PAIRING_ADDRESS_TEXT_LENGTH],
+                          size_t maximumCount);
+
+// Loescht die Kopplung zu einer Adresse in Textform ("aa:bb:cc:dd:ee:ff").
+// Die Website kennt die Controller nur so. false = Text unbrauchbar.
+bool forgetStoredPairingByText(const char *addressText);
+
 // Serielles Kommando 'x': alles vergessen - hier und, soweit erreichbar, auch
 // im Controller selbst.
 void clearStoredPairings();

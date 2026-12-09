@@ -138,12 +138,12 @@ void ClawMqttConnection::subscribe(const char *topic)
   }
 }
 
-void ClawMqttConnection::publish(const char *topic, const char *payload)
+void ClawMqttConnection::publish(const char *topic, const char *payload, bool isRetained)
 {
   if (!mqttClient.connected()) {
     return;
   }
-  mqttClient.publish(topic, payload);
+  mqttClient.publish(topic, payload, isRetained);
 }
 
 bool ClawMqttConnection::isMqttConnected()

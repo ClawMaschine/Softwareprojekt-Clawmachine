@@ -56,6 +56,10 @@ bool isIdleDisconnectEnabled();
 void startPairingWindow();
 bool isPairingWindowActive();
 
+// Restzeit des Kopplungsfensters in Sekunden, 0 wenn keines offen ist. Die
+// Website zeigt daraus ihren Countdown.
+uint32_t pairingWindowSecondsLeft();
+
 // Versucht EINMAL, den naechsten gefundenen Switch-2-Controller zu verbinden,
 // auch wenn sein Advertisement auf einen fremden Host zeigt (serielles
 // Kommando 'f'). Die Annahme, dass er uns dann abweist, ist nicht mehr
