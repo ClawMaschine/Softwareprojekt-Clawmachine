@@ -135,7 +135,7 @@ struct DeviceRecord
   bool          hasPrintedGattTree;
 
   // Haben WIR die Verbindung getrennt, weil der Controller unberuehrt war?
-  // Dann gilt die laengere Sperre statt der kurzen Beruhigungspause.
+  // Dann gilt die laengere Sperre statt der kurzen Abklingzeit.
   bool          wasDisconnectedForIdleness;
 };
 
@@ -633,7 +633,7 @@ static void resolveCommandChannel(NimBLERemoteService            *service,
 //
 // Deshalb ruht der Scan, sobald so viele Controller verbunden sind, wie
 // erwartet werden. Beim Trennen laeuft er von selbst wieder an (onDisconnect),
-// und die Scan-Wache im loop() achtet auf dieselbe Bedingung.
+// und die Pruefung im loop() achtet auf dieselbe Bedingung.
 static constexpr size_t EXPECTED_CONTROLLER_COUNT = 2;
 
 static size_t connectedControllerCount()
@@ -664,6 +664,20 @@ static bool isAnotherControllerWanted()
 // Einzige Stelle, an der der Scan wieder angeworfen wird. Vorher stand
 // start() an drei Stellen einzeln, und jede musste die Bedingung selbst
 // kennen.
+// Scan-Fenster und -Intervall in 0,625-ms-Schritten.
+//
+// Ohne stehende Verbindung darf der Scan die Antenne weitgehend fuer sich
+// haben: dann soll ein Controller moeglichst schnell gefunden werden.
+//
+// Sobald aber eine Verbindung steht, ist jedes Scan-Fenster eine Zeitspanne,
+// in der das Funkteil die Verbindung NICHT bedienen kann. 30 % waren dabei zu
+// viel; zusammen mit WiFi haben die ausgefallenen Verbindungsereignisse den
+// Link in den Supervision-Timeout laufen lassen. 10 % finden die wiederholten
+// Advertisements immer noch, nur eben ein paar Sekunden spaeter.
+static constexpr uint16_t SCAN_INTERVAL_UNITS         = 160;
+static constexpr uint16_t SCAN_WINDOW_UNITS_IDLE      = 48;  // 30 %
+static constexpr uint16_t SCAN_WINDOW_UNITS_CONNECTED = 16;  // 10 %
+
 static void startScanIfAnotherControllerIsWanted()
 {
   if (!isAnotherControllerWanted())
@@ -675,7 +689,11 @@ static void startScanIfAnotherControllerIsWanted()
     return;
   }
 
-  NimBLEDevice::getScan()->start(0, false, true);
+  NimBLEScan *scan = NimBLEDevice::getScan();
+  scan->setInterval(SCAN_INTERVAL_UNITS);
+  scan->setWindow(connectedControllerCount() > 0 ? SCAN_WINDOW_UNITS_CONNECTED
+                                                 : SCAN_WINDOW_UNITS_IDLE);
+  scan->start(0, false, true);
 }
 
 // --- Verbindungsaufbau ------------------------------------------------------
@@ -714,7 +732,7 @@ static void evaluateConnectionLifetime(const NimBLEAddress &address)
   if (connectionLifetimeMs >= CONNECTION_CONSIDERED_GOOD_AFTER_MS)
   {
     // Die Verbindung war in Ordnung, also keine Strafe - aber die kurze
-    // Beruhigungspause gilt trotzdem. Haben wir selbst wegen Untaetigkeit
+    // Abklingzeit gilt trotzdem. Haben wir selbst wegen Untaetigkeit
     // getrennt, gilt die laengere Sperre.
     const uint32_t delayMs = record->wasDisconnectedForIdleness
                                  ? IDLE_RECONNECT_SUPPRESSION_MS
@@ -919,7 +937,21 @@ static void connectToController(const NimBLEAddress &address,
   client->setConnectRetries(1);
   // 15-30 ms Verbindungsintervall. Die Konsole nutzt 5 ms, das liegt unter dem
   // BLE-Minimum von 7,5 ms und ist mit ESP32 nicht erreichbar.
-  client->setConnectionParams(12, 24, 0, 400);
+  //
+  // Der letzte Wert ist der Supervision-Timeout in 10-ms-Schritten, also die
+  // Zeit ohne ein einziges Paket, nach der der Link als tot gilt. Er stand auf
+  // 400, also 4 Sekunden, und genau daran sind die Verbindungen gestorben:
+  // reason=520 ist HCI 0x08, Supervision-Timeout. Vier Sekunden klingen lang,
+  // sind es auf einem ESP32 aber nicht - WiFi, der BLE-Scan und eine zweite
+  // Controllerverbindung teilen sich eine Antenne, und bei 15-30 ms
+  // Verbindungsintervall muessen dafuer nur rund 150 Ereignisse hintereinander
+  // ausfallen.
+  //
+  // 2000 sind 20 Sekunden. Der Preis ist, dass ein wirklich weggefallener
+  // Controller erst nach 20 s statt nach 4 s als getrennt gilt; das merkt
+  // niemand, weil ihn ohnehin erst ein Tastendruck zurueckholt. Erlaubt sind
+  // bis 3200.
+  client->setConnectionParams(12, 24, 0, 2000);
 
   // Letzter Parameter erzwingt den MTU-Exchange. Ohne ihn bliebe die MTU bei
   // 23 und Notifications waeren auf 20 Bytes gekuerzt - die Reports sind bis
@@ -1414,6 +1446,23 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
       Serial.println("[SCAN]    -> Pairing-Modus erkannt, Wartezeit aufgehoben.");
     }
 
+    // Nennt das Advertisement UNSERE Adresse, sucht der Controller genau uns.
+    // Dann darf ihn keine Abklingzeit aufhalten: ein gekoppelter Joy-Con
+    // bewirbt sich nach einem Tastendruck nur in einem kurzen Fenster und
+    // hoert auch nur kurz auf eine Verbindung. Die zwei Sekunden aus
+    // RECONNECT_SETTLE_DELAY_MS haben genau dieses Fenster aufgebraucht - im
+    // Log als "noch 1 s Wartezeit (Fehlversuch 0), kein Versuch" zu sehen,
+    // direkt unter "Wir sind der gekoppelte Host, wir duerfen ran".
+    //
+    // Nur bei failedConnectCount == 0: eine echte Strafe aus Fehlversuchen
+    // bleibt stehen, sonst waere der Schutz gegen das Haemmern wieder weg.
+    if (isAddressedToUs && record->failedConnectCount == 0 &&
+        record->nextConnectAllowedAtMs != 0)
+    {
+      record->nextConnectAllowedAtMs = 0;
+      Serial.println("[SCAN]    -> Er sucht uns, Abklingzeit uebersprungen.");
+    }
+
     // Im Kopplungsfenster gilt das ohne Einschraenkung: der Bediener hat
     // ausdruecklich gesagt, dass er jetzt koppeln will.
     if (isPairingWindowActive() && record->nextConnectAllowedAtMs != 0)
@@ -1486,17 +1535,17 @@ void beginControllerConnections()
   // lief in eine Zeitueberschreitung (connect() mit lastError=520), waehrend
   // der erste Controller schon verbunden war.
   //
-  // 48 von 160 sind 30 %: der Scan findet die wiederholten Advertisements
-  // weiterhin zuverlaessig, laesst dem Verbindungsaufbau und den bestehenden
-  // Verbindungen aber den Grossteil der Funkstrecke.
-  scan->setInterval(160);
-  scan->setWindow(48);
+  // Beim Start ist nichts verbunden, also das groessere Fenster. Sobald eine
+  // Verbindung steht, stellt startScanIfAnotherControllerIsWanted() auf das
+  // kleinere um.
+  scan->setInterval(SCAN_INTERVAL_UNITS);
+  scan->setWindow(SCAN_WINDOW_UNITS_IDLE);
   scan->start(0, false, true);
 
   Serial.println("[SCAN]  Scanne... Joy-Con mit gedrueckter Sync-Taste in Pairing-Modus bringen.");
 }
 
-// --- Scan-Wache -------------------------------------------------------------
+// --- Nachsehen, ob der Scan noch laeuft -------------------------------------
 //
 // Der Scan wird an mehreren Stellen gestoppt und wieder angeworfen: im
 // Scan-Callback vor dem Vormerken, nach einem Fehlversuch, beim Trennen, am
@@ -1507,8 +1556,8 @@ void beginControllerConnections()
 //
 // Dass jede dieser Stellen den Neustart einzeln richtig macht, ist eine
 // Annahme, die nur so lange haelt, wie niemand eine neue Stelle hinzufuegt.
-// Deshalb eine Wache: laeuft kein Scan und steht auch kein Verbindungsversuch
-// an, wird er angeworfen und das gemeldet.
+// Deshalb wird im loop() nachgesehen: laeuft kein Scan und steht auch kein
+// Verbindungsversuch an, wird er angeworfen und das gemeldet.
 static constexpr uint32_t SCAN_WATCHDOG_INTERVAL_MS = 3000;
 
 void keepScanRunning()
@@ -1540,7 +1589,7 @@ void keepScanRunning()
     return;
   }
 
-  Serial.println("[SCAN]  Scan lag still - Wache startet ihn neu.");
+  Serial.println("[SCAN]  Scan lag still, wird neu gestartet.");
   NimBLEDevice::getScan()->start(0, false, true);
 }
 

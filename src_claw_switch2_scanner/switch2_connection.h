@@ -26,7 +26,7 @@ void beginControllerConnections();
 void connectPendingController();
 
 // Gehoert in den loop(): sorgt dafuer, dass der Scan wieder anlaeuft, falls er
-// an einer der vielen Stopp-Stellen liegengeblieben ist. Ohne diese Wache
+// an einer der vielen Stopp-Stellen liegengeblieben ist. Ohne diese Pruefung
 // bedeutet ein einzelner verpasster Neustart, dass gar kein Controller mehr
 // gefunden wird - und zwar ohne eine Zeile im Log.
 void keepScanRunning();
