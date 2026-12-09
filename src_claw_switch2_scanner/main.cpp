@@ -98,14 +98,15 @@
 //   l = Player-LEDs setzen (LED-Belegung pruefen)
 //   o = alle vier LEDs an (Leuchten zurueckholen)
 //   L = LED-Muster beim Verbinden an/aus (Standard aus, Begruendung oben)
-//   p = Pairing-Handshake starten (siehe switch2_pairing.h)
+//   p = Pairing-Handshake von Hand starten (siehe switch2_pairing.h)
+//   P = automatisches Koppeln beim Verbinden an/aus (Standard an)
 //   k = gespeicherte Kopplungen und NimBLE-Bonds auflisten
 //   x = alles austragen: unser Speicher, NimBLE-Bonds, Scan-Wartezeiten
 //       und der Befehl an den Controller, uns zu vergessen
 //   m = Netzwerk an/aus - testen ohne Broker, WiFi wird dabei abgeschaltet
 //   w = 20 s lang jedes Advertisement ausgeben (wirkt der Sync-Druck?)
 //   f = einmal trotz fremder Host-Adresse verbinden (blockt der Filter?)
-//   i = Trennen unberuehrter Controller an/aus (Standard an, nach 3 Minuten)
+//   i = Trennen unberuehrter Controller an/aus (Standard AUS, sonst nach 3 min)
 //   h = Hilfe
 // ============================================================================
 
@@ -118,12 +119,12 @@ static void printHelp()
   Serial.println("[HELP]  v = Testvibration am rechten Joy-Con (wie ein Druck auf A)");
   Serial.println("[HELP]  a = Akkustand beider Controller   | l = Player-LEDs setzen");
   Serial.println("[HELP]  o = alle LEDs an (zurueckholen)   | L = LED beim Verbinden an/aus");
-  Serial.println("[HELP]  p = Pairing starten (Controller merkt sich diesen ESP32!)");
+  Serial.println("[HELP]  p = Pairing jetzt starten | P = automatisches Koppeln an/aus");
   Serial.println("[HELP]  k = Kopplungen + NimBLE-Bonds zeigen | x = alles austragen");
   Serial.println("[HELP]  m = Netzwerk an/aus (ohne Broker testen, BLE allein auf der Antenne)");
   Serial.println("[HELP]  w = 20 s jedes Advertisement zeigen (Sync-Druck pruefen)");
   Serial.println("[HELP]  f = einmal trotz fremder Host-Adresse verbinden (Filter pruefen)");
-  Serial.println("[HELP]  i = unberuehrte Controller nach 3 min trennen an/aus");
+  Serial.println("[HELP]  i = unberuehrte Controller nach 3 min trennen (Standard aus)");
   Serial.println("[HELP]  h = diese Hilfe");
 }
 
@@ -181,10 +182,16 @@ static void handleSerialCommands()
                       isAutomaticPlayerLedEnabled() ? "an" : "aus");
         break;
       case 'p':
-        // Bewusst nur auf ausdruecklichen Wunsch: ein Joy-Con hat genau einen
-        // Host. Nach dem Pairing verbindet er sich nicht mehr mit der Switch,
-        // bis er dort neu gekoppelt wird.
+        // Von Hand anstossen. Normalerweise nicht noetig, der Handshake laeuft
+        // beim Verbinden von selbst an (siehe 'P').
         startPairingForConnectedControllers();
+        break;
+      case 'P':
+        // Ein Joy-Con hat genau einen Host: nach dem Pairing verbindet er sich
+        // nicht mehr mit der Switch, bis er dort neu synchronisiert wird. Wer
+        // einen Controller bewusst bei der Konsole lassen will, schaltet das
+        // automatische Koppeln hier ab.
+        setAutomaticPairingEnabled(!isAutomaticPairingEnabled());
         break;
       case 'k':
         printStoredPairings();

@@ -57,11 +57,27 @@ void clearStoredPairings();
 // Verschluesselung und derselbe Kreis beginnt von vorn.
 void forgetStoredPairing(const NimBLEAddress &address);
 
-// Startet den Handshake fuer alle verbundenen Controller mit Befehlskanal.
-// Bewusst nur auf ausdruecklichen Wunsch (serielles Kommando 'p'): ein
-// Joy-Con hat genau einen Host. Nach dem Pairing verbindet er sich nicht mehr
-// mit der Switch, bis er dort neu gekoppelt wird.
+// Startet den Handshake fuer alle verbundenen Controller mit Befehlskanal
+// (serielles Kommando 'p').
 void startPairingForConnectedControllers();
+
+// Startet den Handshake fuer genau eine Sitzung. true = gestartet; false =
+// die Sitzung hat keinen Befehlskanal, darueber laeuft der Handshake aber.
+bool startPairingForSession(ControllerSession *session);
+
+// Koppelt der Scanner von selbst, sobald ein Controller ohne gespeicherten
+// Schluessel verbunden ist? Standard an.
+//
+// Zu treffen war der richtige Moment fuer 'p' sonst nur per Konsole, und wer
+// ihn verpasste, stand nach dem naechsten Trennen wieder am Anfang. Das ist
+// der Grund, warum das jetzt von selbst laeuft.
+//
+// Abschaltbar bleibt es, weil ein Joy-Con genau einen Host hat: nach dem
+// Pairing verbindet er sich nicht mehr mit der Switch, bis er dort neu
+// synchronisiert wird. Wer einen Controller bewusst bei der Konsole lassen
+// will, schaltet es aus.
+void setAutomaticPairingEnabled(bool isEnabled);
+bool isAutomaticPairingEnabled();
 
 // Gehoert in den loop(). Holt eingetroffene Befehlsantworten ab, treibt den
 // Handshake weiter und prueft auf Zeitueberschreitung.

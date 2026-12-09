@@ -917,13 +917,25 @@ static void connectToController(const NimBLEAddress &address,
   resolveCommandChannel(inputService, session, matchedReport);
 
   // Verbunden ist nicht gekoppelt: im Pairing-Modus laesst der Controller
-  // jeden ran, merkt sich aber niemanden. Erst der Handshake ('p') schreibt
-  // uns in den Controller und legt den LTK ab. Ohne diesen Hinweis haelt man
-  // eine stehende Verbindung leicht faelschlich fuer eine Kopplung.
+  // jeden ran, merkt sich aber niemanden. Erst der Handshake schreibt uns in
+  // den Controller und legt den LTK ab.
+  //
+  // Genau hier ist der Moment dafuer, und er ist von Hand kaum zu treffen: er
+  // liegt zwischen dem Ende des GATT-Dumps und dem naechsten Trennen. Wer 'p'
+  // zu frueh drueckt, bekommt "kein verbundener Controller", wer zu spaet
+  // drueckt, faengt nach dem Trennen wieder beim Sync-Druck an. Deshalb laeuft
+  // der Handshake von selbst, sobald eine Verbindung ohne Schluessel steht.
   if (!hasStoredPairing(address))
   {
-    Serial.println("[PAIR]  Verbunden, aber NICHT gekoppelt. Mit 'p' koppeln, damit er sich");
-    Serial.println("[PAIR]  diesen ESP32 merkt - sonst ist nach dem Trennen wieder Sync noetig.");
+    if (isAutomaticPairingEnabled() && startPairingForSession(session))
+    {
+      Serial.println("[PAIR]  Noch nicht gekoppelt - Handshake laeuft von selbst an.");
+    }
+    else
+    {
+      Serial.println("[PAIR]  Verbunden, aber NICHT gekoppelt. Mit 'p' koppeln, damit er sich");
+      Serial.println("[PAIR]  diesen ESP32 merkt - sonst ist nach dem Trennen wieder Sync noetig.");
+    }
   }
 
   // Festes Player-LED-Muster statt des Pairing-Lauflichts: der Controller

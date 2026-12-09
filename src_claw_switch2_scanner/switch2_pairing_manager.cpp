@@ -345,20 +345,40 @@ static void sendNextPairingRequest(ControllerSession *session)
   }
 }
 
+static bool isAutomaticPairingOn = true;
+
+void setAutomaticPairingEnabled(bool isEnabled)
+{
+  isAutomaticPairingOn = isEnabled;
+  Serial.printf("[PAIR]  Automatisches Koppeln: %s\n", isEnabled ? "an" : "aus");
+}
+
+bool isAutomaticPairingEnabled()
+{
+  return isAutomaticPairingOn;
+}
+
+bool startPairingForSession(ControllerSession *session)
+{
+  if (session == nullptr || !session->isInUse || session->commandCharacteristic == nullptr)
+  {
+    return false;
+  }
+
+  startPairing(session->pairing, NimBLEDevice::getAddress().getVal());
+  sendNextPairingRequest(session);
+  return true;
+}
+
 void startPairingForConnectedControllers()
 {
   size_t startedCount = 0;
   for (size_t i = 0; i < MAXIMUM_CONTROLLER_SESSIONS; i++)
   {
-    ControllerSession *session = &controllerSessions[i];
-    if (!session->isInUse || session->commandCharacteristic == nullptr)
+    if (startPairingForSession(&controllerSessions[i]))
     {
-      continue;
+      startedCount++;
     }
-
-    startPairing(session->pairing, NimBLEDevice::getAddress().getVal());
-    sendNextPairingRequest(session);
-    startedCount++;
   }
 
   if (startedCount == 0)
