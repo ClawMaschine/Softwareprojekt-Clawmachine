@@ -1,0 +1,315 @@
+/* Angelehnt an den "Controller verbinden"-Bildschirm der Switch: dunkle
+   Fläche, stark gerundete Karten, Joy-Con-Farben links blau und rechts rot,
+   Spieler-Lämpchen unter dem Controller. Die Farbtokens des Dashboards
+   (styles.css) bleiben die Grundlage, damit die Seite nicht auseinanderfällt;
+   nur die Joy-Con-Farben sind von Nintendo übernommen, weil sie am Gerät
+   wiedererkannt werden müssen. */
+
+.pairing-panel {
+  --joycon-left:  #00c3e3;
+  --joycon-right: #ff3c28;
+
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.scanner-state {
+  font-size: 0.8rem;
+  color: var(--online);
+}
+
+.scanner-state.offline {
+  color: var(--text-muted);
+}
+
+/* --- Suchbildschirm ------------------------------------------------------ */
+
+.search-overlay {
+  background: var(--bg-base);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 12px;
+  padding: 1.25rem;
+  text-align: center;
+}
+
+.search-leds {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: center;
+  margin-bottom: 0.9rem;
+}
+
+/* Das Lauflicht ist die Rückmeldung "es wird gesucht", genau wie die laufenden
+   Lämpchen am Controller selbst. */
+.led {
+  width: 0.5rem;
+  height: 1.1rem;
+  border-radius: 2px;
+  background: var(--border);
+  animation: led-run 1.2s ease-in-out infinite;
+}
+
+@keyframes led-run {
+  0%, 100% { background: var(--border); }
+  40%      { background: var(--text-main); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .led { animation: none; background: var(--text-muted); }
+}
+
+.search-headline {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.search-hint {
+  margin: 0 auto;
+  max-width: 34rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.search-hint-weak {
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+  color: color-mix(in srgb, var(--text-muted) 70%, var(--bg-card));
+}
+
+.search-countdown {
+  margin: 0.8rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 1.3rem;
+  color: var(--accent);
+}
+
+/* --- Controllerliste ---------------------------------------------------- */
+
+.controller-grid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.controller-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}
+
+/* Eine schlafende Kopplung ist kein Fehler, nur eben gerade nicht da. Deshalb
+   ausgegraut und nicht rot. */
+.controller-card.sleeping {
+  opacity: 0.6;
+}
+
+.joycon {
+  width: 2.2rem;
+  height: 4.4rem;
+  flex: none;
+}
+
+.joycon-body { fill: var(--border); }
+.joycon-rail { fill: color-mix(in srgb, var(--text-muted) 40%, var(--bg-card)); }
+.joycon-stick {
+  fill: var(--bg-base);
+  stroke: color-mix(in srgb, var(--text-muted) 60%, var(--bg-card));
+  stroke-width: 1.5;
+}
+
+.joycon[data-side="left"]  .joycon-body { fill: var(--joycon-left); }
+.joycon[data-side="right"] .joycon-body { fill: var(--joycon-right); }
+
+.controller-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.controller-name {
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.controller-address {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.player-leds {
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 0.1rem;
+}
+
+.player-led {
+  width: 0.45rem;
+  height: 0.85rem;
+  border-radius: 2px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+}
+
+.player-led.on {
+  background: var(--text-main);
+  border-color: var(--text-main);
+}
+
+.controller-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.status-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex: none;
+}
+
+.status-dot.connected { background: var(--online); }
+
+.controller-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+/* --- Akku --------------------------------------------------------------- */
+
+.battery {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--text-muted);
+  border-radius: 3px;
+}
+
+.battery-cell {
+  width: 0.4rem;
+  height: 0.7rem;
+  background: transparent;
+}
+
+.battery-cell.filled { background: var(--online); }
+
+.battery-unknown {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* --- Knöpfe ------------------------------------------------------------- */
+
+.primary-button,
+.forget-button {
+  font: inherit;
+  border-radius: 999px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+}
+
+.primary-button {
+  padding: 0.6rem 1.4rem;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg-base);
+  font-weight: 600;
+}
+
+.forget-button {
+  padding: 0.35rem 0.9rem;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.forget-button:hover:not(:disabled) {
+  color: var(--offline);
+  border-color: var(--offline);
+}
+
+.primary-button:disabled,
+.forget-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.panel-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.auto-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-main);
+  max-width: 28rem;
+  cursor: pointer;
+}
+
+.auto-toggle small {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.empty-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 540px) {
+  .controller-card {
+    grid-template-columns: auto 1fr;
+  }
+
+  /* Akku und "Vergessen" rutschen unter die Angaben, statt die Karte
+     horizontal scrollen zu lassen. */
+  .controller-right {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+}

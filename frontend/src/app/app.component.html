@@ -245,6 +245,17 @@
     </div>
   </section>
 
+  <!-- Switch-2-Controller einrichten. Laeuft nicht ueber den Python-Server,
+       sondern direkt gegen den Scanner-ESP32 (Topics
+       clawmachine/claw_switch2_scanner/pairing/...). -->
+  <section class="section">
+    <h2 class="section-title">
+      Controller einrichten
+      <span class="topic-badge">clawmachine/claw_switch2_scanner/pairing</span>
+    </h2>
+    <app-controller-pairing [state]="pairingState" [hasState]="hasPairingState" />
+  </section>
+
   <!-- Eingabequellen -->
   <section class="section">
     <h2 class="section-title">Eingabequellen <span class="topic-badge">clawmachine/web_interface/input_sources</span></h2>

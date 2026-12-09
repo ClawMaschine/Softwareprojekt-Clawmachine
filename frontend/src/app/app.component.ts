@@ -11,6 +11,7 @@ import {
   InputSourcesState,
   PositionState,
   AxisName,
+  PairingState,
 } from './services/mqtt.service';
 import { DeviceCardComponent } from './components/device-card/device-card.component';
 import { EndstopIconComponent } from './components/endstop-icon/endstop-icon.component';
@@ -18,12 +19,20 @@ import {
   InputSourceToggleComponent,
   InputSourceToggleEvent,
 } from './components/input-source-toggle/input-source-toggle.component';
+import { ControllerPairingComponent } from './components/controller-pairing/controller-pairing.component';
 import { environment } from '../environments/environment';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, DeviceCardComponent, EndstopIconComponent, InputSourceToggleComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    DeviceCardComponent,
+    EndstopIconComponent,
+    InputSourceToggleComponent,
+    ControllerPairingComponent,
+  ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
@@ -38,6 +47,16 @@ export class AppComponent implements OnInit, OnDestroy {
   // Position in Schritten (0 = Endstop) und Zielfelder fuer "Zu Position fahren".
   // Leeres Feld = Achse stehen lassen.
   positionState: PositionState | null = null;
+
+  // Kopplungszustand des Switch-2-Scanners. hasPairingState trennt "noch keine
+  // Kopplung eingerichtet" von "Scanner laeuft gar nicht".
+  pairingState: PairingState = {
+    pairingWindowSecondsLeft: 0,
+    automaticPairing: true,
+    stored: [],
+    connected: [],
+  };
+  hasPairingState = false;
   readonly positionAxes: AxisName[] = ['X', 'Y', 'Z'];
   gotoTargetInputs: Record<AxisName, number | null> = { X: null, Y: null, Z: null };
 
@@ -79,6 +98,8 @@ export class AppComponent implements OnInit, OnDestroy {
       this.mqttService.endstopState$.subscribe(e => (this.endstopState = e)),
       this.mqttService.inputSources$.subscribe(s => (this.inputSources = s)),
       this.mqttService.positionState$.subscribe(p => (this.positionState = p)),
+      this.mqttService.pairingState$.subscribe(p => (this.pairingState = p)),
+      this.mqttService.hasPairingState$.subscribe(h => (this.hasPairingState = h)),
       this.mqttService.speedSettings$.subscribe(settings => {
         if (settings) {
           this.xySpeedPercent = settings.xyPercent;

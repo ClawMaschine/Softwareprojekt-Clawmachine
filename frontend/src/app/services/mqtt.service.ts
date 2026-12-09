@@ -58,6 +58,32 @@ export interface PositionState {
   travelSteps: Record<AxisName, number>;
 }
 
+// Kopplungszustand des Switch-2-Scanners, retained von der Firmware gesendet
+// (siehe publishPairingStateIfChanged() in src_claw_switch2_scanner/main.cpp).
+// Kommt also sofort nach dem Verbinden an, ohne Anfrage.
+export interface PairedControllerState {
+  address: string;
+  name: string;
+  // -1 = noch kein Akkustand angekommen
+  batteryPercent: number;
+}
+
+export interface PairingState {
+  // > 0 = Kopplungsfenster offen, Countdown in Sekunden
+  pairingWindowSecondsLeft: number;
+  automaticPairing: boolean;
+  // Adressen, zu denen ein Schluessel im NVS des ESP32 liegt
+  stored: string[];
+  connected: PairedControllerState[];
+}
+
+const EMPTY_PAIRING_STATE: PairingState = {
+  pairingWindowSecondsLeft: 0,
+  automaticPairing: true,
+  stored: [],
+  connected: [],
+};
+
 const CLAWMACHINE_TOPIC_PREFIX = 'clawmachine/';
 
 // Haupt-Steuertopic des Servers — Befehle mit X:/Y:/Z:/claw:-Präfix werden
@@ -87,6 +113,13 @@ const SPEED_SETTINGS_REQUEST_TOPIC = 'clawmachine/web_interface/speed_settings/r
 const POSITION_TOPIC = 'clawmachine/web_interface/position';
 const POSITION_REQUEST_TOPIC = 'clawmachine/web_interface/position/request';
 const SPEED_SETTINGS_TOPIC = 'clawmachine/web_interface/speed_settings';
+
+// Kopplungen der Switch-2-Controller. Anders als die Topics darüber läuft das
+// NICHT über den Python-Server: der Scanner-ESP32 hört direkt mit und meldet
+// seinen Zustand retained zurück. Ein Umweg über den Server hätte hier nichts
+// hinzugefügt, er müsste beides nur durchreichen.
+const PAIRING_STATE_TOPIC = 'clawmachine/claw_switch2_scanner/pairing/state';
+const PAIRING_COMMAND_TOPIC = 'clawmachine/claw_switch2_scanner/pairing/command';
 
 // Wie bei den ESP-Boards: eigenes Status-Topic mit Last-Will (siehe
 // ClawMqttConnection::ensureMqttConnected in claw_mqtt_connection.cpp).
@@ -151,6 +184,14 @@ export class MqttService implements OnDestroy {
 
   // Letzte Position vom Server; null, solange noch keine Meldung da ist.
   readonly positionState$ = new BehaviorSubject<PositionState | null>(null);
+
+  // Kopplungszustand des Scanner-ESP32. Startet leer; der erste echte Stand
+  // kommt als retained Nachricht direkt nach dem Subscribe.
+  readonly pairingState$ = new BehaviorSubject<PairingState>(EMPTY_PAIRING_STATE);
+
+  // Hat sich der Scanner überhaupt schon gemeldet? Ohne das wäre "keine
+  // Kopplung gespeichert" nicht von "Scanner ist aus" zu unterscheiden.
+  readonly hasPairingState$ = new BehaviorSubject<boolean>(false);
 
   private deviceListRefreshSubscription: Subscription | null = null;
 
@@ -276,7 +317,41 @@ export class MqttService implements OnDestroy {
     this.client.publish(INPUT_SOURCES_SET_TOPIC, `${name}:${isAllowed ? 'on' : 'off'}`);
   }
 
+  // Öffnet am Scanner für eine Minute das Kopplungsfenster: er scannt dann in
+  // jedem Fall und ignoriert alle Wartezeiten, der Zeitpunkt des Sync-Drucks
+  // ist damit gleichgültig (siehe startPairingWindow() in
+  // src_claw_switch2_scanner/switch2_connection.cpp).
+  startPairing(): void {
+    this.publishPairingCommand('pair');
+  }
+
+  forgetController(address: string): void {
+    this.publishPairingCommand(`forget:${address}`);
+  }
+
+  forgetAllControllers(): void {
+    this.publishPairingCommand('forget_all');
+  }
+
+  setAutomaticPairing(isEnabled: boolean): void {
+    this.publishPairingCommand(`auto:${isEnabled ? 'on' : 'off'}`);
+  }
+
+  // Kein optimistisches Setzen von pairingState$: der Scanner bestätigt jede
+  // Änderung mit einem neuen retained Stand, und nur der zählt.
+  private publishPairingCommand(command: string): void {
+    if (!this.client || !this.client.connected) {
+      return;
+    }
+    this.client.publish(PAIRING_COMMAND_TOPIC, command);
+  }
+
   private handleMessage(topic: string, payload: string): void {
+    if (topic === PAIRING_STATE_TOPIC) {
+      this.applyPairingState(payload);
+      return;
+    }
+
     if (topic === DEVICE_LIST_TOPIC) {
       this.applyDeviceList(payload);
       return;
@@ -387,6 +462,32 @@ export class MqttService implements OnDestroy {
       y2: Boolean(raw.y2),
       z1: Boolean(raw.z1),
     });
+  }
+
+  private applyPairingState(payload: string): void {
+    // Leerer Payload heißt "retained Nachricht gelöscht", also kein Scanner
+    // mehr da. Muss VOR dem Parsen stehen: JSON.parse('') wirft, und im catch
+    // wäre der alte Zustand einfach stehen geblieben.
+    if (!payload.trim()) {
+      this.pairingState$.next(EMPTY_PAIRING_STATE);
+      this.hasPairingState$.next(false);
+      return;
+    }
+
+    let raw: Partial<PairingState>;
+    try {
+      raw = JSON.parse(payload);
+    } catch {
+      return;
+    }
+
+    this.pairingState$.next({
+      pairingWindowSecondsLeft: Number(raw.pairingWindowSecondsLeft ?? 0),
+      automaticPairing: Boolean(raw.automaticPairing),
+      stored: Array.isArray(raw.stored) ? raw.stored : [],
+      connected: Array.isArray(raw.connected) ? raw.connected : [],
+    });
+    this.hasPairingState$.next(true);
   }
 
   private applySpeedSettings(payload: string): void {

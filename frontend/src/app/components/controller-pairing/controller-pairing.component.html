@@ -1,0 +1,108 @@
+<div class="pairing-panel">
+  <!-- Kopfzeile: Zustand des Scanners, nicht der einzelnen Controller. Ohne
+       das waere "keine Kopplung" nicht von "Scanner ist aus" zu trennen. -->
+  <div class="panel-head">
+    <span class="panel-title">Controller</span>
+    <span class="scanner-state" [class.offline]="!hasState">
+      {{ hasState ? 'Scanner bereit' : 'Scanner meldet sich nicht' }}
+    </span>
+  </div>
+
+  <!-- Suchbildschirm. Erscheint nur, solange das Kopplungsfenster offen ist,
+       und zeigt dasselbe wie die Switch: was zu drücken ist, plus das
+       laufende LED-Muster als Bestätigung, dass gesucht wird. -->
+  <div class="search-overlay" *ngIf="isPairingWindowOpen">
+    <div class="search-leds">
+      <span class="led" *ngFor="let index of searchLedIndexes"
+            [style.animation-delay]="index * 0.15 + 's'"></span>
+    </div>
+    <p class="search-headline">SYNC-Taste gedrückt halten</p>
+    <p class="search-hint">
+      Die Taste sitzt auf der Schiene zwischen SL und SR. Halten, bis die Lämpchen
+      am Controller hin und her laufen.
+    </p>
+    <p class="search-hint search-hint-weak">
+      Wurde gerade eine andere Taste gedrückt, erst etwa 30 Sekunden warten: so lange
+      sucht der Controller nur seine alte Konsole.
+    </p>
+    <p class="search-countdown">{{ state.pairingWindowSecondsLeft }} s</p>
+  </div>
+
+  <!-- Controllerliste -->
+  <div class="controller-grid" *ngIf="rows.length > 0; else emptyState">
+    <div class="controller-card" *ngFor="let row of rows" [class.sleeping]="!row.isConnected">
+      <!-- Silhouette: links blau, rechts rot, wie am Gerät. Bewusst inline-SVG
+           und kein Bild, damit es in beiden Zuständen umgefärbt werden kann. -->
+      <svg class="joycon" [attr.data-side]="row.side" viewBox="0 0 48 96" aria-hidden="true">
+        <rect class="joycon-body" x="6" y="2" width="36" height="92" rx="17" />
+        <rect class="joycon-rail" [attr.x]="row.side === 'right' ? 6 : 38" y="10" width="4" height="76" rx="2" />
+        <circle class="joycon-stick" cx="24" [attr.cy]="row.side === 'right' ? 62 : 30" r="7" />
+      </svg>
+
+      <div class="controller-info">
+        <span class="controller-name">{{ row.name }}</span>
+        <span class="controller-address">{{ row.address }}</span>
+
+        <!-- Spieler-Lämpchen wie unter den echten Controllern: gefüllt, solange
+             verbunden. -->
+        <div class="player-leds">
+          <span class="player-led" [class.on]="row.isConnected"></span>
+          <span class="player-led"></span>
+          <span class="player-led"></span>
+          <span class="player-led"></span>
+        </div>
+
+        <div class="controller-status">
+          <span class="status-dot" [class.connected]="row.isConnected"></span>
+          {{ row.isConnected ? 'verbunden' : 'gekoppelt, schläft' }}
+        </div>
+      </div>
+
+      <div class="controller-right">
+        <!-- Akku in vier Stufen wie auf der Switch, nicht als Prozentzahl. -->
+        <div class="battery" *ngIf="row.batteryPercent >= 0" [title]="row.batteryPercent + ' %'">
+          <span class="battery-cell" *ngFor="let index of batteryCellIndexes"
+                [class.filled]="index <= batterySteps(row.batteryPercent)"></span>
+        </div>
+        <span class="battery-unknown" *ngIf="row.batteryPercent < 0">Akku unbekannt</span>
+
+        <!-- Ohne gespeicherten Schluessel gibt es nichts zu vergessen. Der
+             Grund gehoert an den Knopf, sonst sieht "ausgegraut" wie ein
+             Fehler aus. -->
+        <button type="button" class="forget-button" (click)="forget(row.address)"
+                [disabled]="!row.isStored"
+                [title]="row.isStored
+                  ? 'Schlüssel am Scanner löschen, danach ist wieder ein Sync-Druck nötig'
+                  : 'Verbunden, aber nicht gekoppelt - es ist nichts gespeichert'">
+          Vergessen
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <ng-template #emptyState>
+    <p class="empty-note">
+      Noch kein Controller eingerichtet. Mit „Controller hinzufügen" anfangen.
+    </p>
+  </ng-template>
+
+  <!-- Aktionen -->
+  <div class="panel-actions">
+    <button type="button" class="primary-button" (click)="startPairing()"
+            [disabled]="!hasState || isPairingWindowOpen">
+      {{ isPairingWindowOpen ? 'Suche läuft…' : 'Controller hinzufügen' }}
+    </button>
+
+    <label class="auto-toggle">
+      <input type="checkbox" [checked]="state.automaticPairing"
+             [disabled]="!hasState" (change)="toggleAutomaticPairing()" />
+      <span>
+        Automatisch koppeln
+        <small>
+          Aus heißt: ein Controller verbindet sich, merkt sich die Maschine aber nicht.
+          Nur sinnvoll, wenn er weiter mit der Switch verbunden bleiben soll.
+        </small>
+      </span>
+    </label>
+  </div>
+</div>
