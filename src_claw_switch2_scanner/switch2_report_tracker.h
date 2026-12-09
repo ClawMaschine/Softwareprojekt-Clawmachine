@@ -34,7 +34,13 @@ static constexpr int8_t STICK_PRINT_STEP_PERCENT = 5;
 struct ReportDiagnosticsSettings
 {
   bool shouldPrintFullHexDump = false;
-  bool shouldPrintStickValues = true;
+  // Standardmaessig AUS. Diese Ausgabe laeuft im NimBLE-Host-Task, also dort,
+  // wo auch die Reports eintreffen, und Serial.printf() blockiert bei vollem
+  // TX-Puffer. Bei zwei Controllern mit je rund 30 Reports pro Sekunde
+  // reichte das, um den UART ueberlaufen zu lassen (sichtbar als
+  // verstuemmelte Zeilen) und die Verbindung mit reason=520 sterben zu
+  // lassen. Mit 's' zum Nachmessen einschalten.
+  bool shouldPrintStickValues = false;
   // true = Klartextnamen, false = rohe Bytes und Bitmasken (zum Nachmessen)
   bool shouldPrintButtonNames = true;
 };

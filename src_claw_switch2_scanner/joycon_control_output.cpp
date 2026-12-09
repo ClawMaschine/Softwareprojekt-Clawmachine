@@ -223,7 +223,9 @@ void publishPendingControlState()
   // kommt so immer an.
   static unsigned long lastPublishedAtMilliseconds = 0;
   const unsigned long  nowMilliseconds             = millis();
-  if (hasPublishedOnce && !state.hasStartOrStopComparedTo(lastPublishedState))
+  const bool           isStartOrStop =
+      !hasPublishedOnce || state.hasStartOrStopComparedTo(lastPublishedState);
+  if (!isStartOrStop)
   {
     // Kleine Schwankungen ignorieren (Stickrauschen); sie wuerden sich am
     // Motor nur als Geschwindigkeitssprung bemerkbar machen. Der Vollanschlag
@@ -256,11 +258,16 @@ void publishPendingControlState()
   if (isNetworkOutputOn)
   {
     mqttConnection.publish(JOYCON_CONTROL_TOPIC, payload);
-    Serial.printf("[MQTT]  %s -> %s\n", JOYCON_CONTROL_TOPIC, payload);
   }
-  else
+
+  // Nur Start und Stopp einer Richtung melden, nicht jede Wertaenderung
+  // dazwischen. Die Zeile ist rund 110 Zeichen lang, bei 115200 Baud also
+  // knapp 10 ms, und bei gehaltenem Stick fiel sie bis zu 25 Mal pro Sekunde
+  // an. Wer den Verlauf sehen will, schaltet mit 's' die Stick-Ausgabe ein.
+  if (isStartOrStop || !isNetworkOutputOn)
   {
-    Serial.printf("[OFFLINE] %s -> %s\n", JOYCON_CONTROL_TOPIC, payload);
+    Serial.printf("%s %s -> %s\n", isNetworkOutputOn ? "[MQTT] " : "[OFFLINE]",
+                  JOYCON_CONTROL_TOPIC, payload);
   }
 
   lastPublishedState = state;
