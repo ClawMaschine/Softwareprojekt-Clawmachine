@@ -281,6 +281,7 @@ void loop()
   // der Controller minutenlang, da ist eine Verzoegerung von Sekunden
   // gleichgueltig. Nur der Tastendruck-Reconnect ist darauf angewiesen.
   connectPendingController();
+  keepScanRunning();
 
   maintainControlOutput();
   publishPendingControlState();

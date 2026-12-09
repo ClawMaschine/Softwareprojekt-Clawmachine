@@ -25,6 +25,12 @@ void beginControllerConnections();
 // falls einer ansteht.
 void connectPendingController();
 
+// Gehoert in den loop(): sorgt dafuer, dass der Scan wieder anlaeuft, falls er
+// an einer der vielen Stopp-Stellen liegengeblieben ist. Ohne diese Wache
+// bedeutet ein einzelner verpasster Neustart, dass gar kein Controller mehr
+// gefunden wird - und zwar ohne eine Zeile im Log.
+void keepScanRunning();
+
 // Gibt fuer die naechsten Sekunden JEDES Advertisement aus statt nur eines je
 // Geraet und 5 Sekunden (serielles Kommando 'w'). Damit laesst sich sehen, ob
 // ein Sync-Druck das Advertisement ueberhaupt veraendert - die Drosselung

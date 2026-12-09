@@ -53,13 +53,6 @@ static constexpr uint32_t CONNECTION_CONSIDERED_GOOD_AFTER_MS = 10000;
 // lag. Zwei Sekunden merkt niemand, machen den Unterschied aber systematisch.
 static constexpr uint32_t RECONNECT_SETTLE_DELAY_MS = 2000;
 
-// Ein Controller, der auf einen fremden Host zeigt und zu dem wir keinen
-// Schluessel haben, bekommt nur noch in diesem Abstand einen Versuch. Nicht
-// gar keinen, weil ein stiller Totpunkt von aussen aussieht wie ein Defekt,
-// und nicht haeufiger, weil Fehlversuche den Controller in seinen Cooldown
-// treiben.
-static constexpr uint32_t FOREIGN_HOST_RETRY_INTERVAL_MS = 30000;
-
 // --- Unberuehrte Verbindungen trennen ---------------------------------------
 //
 // Ein daliegender Controller schickt weiter rund 30 Reports pro Sekunde. Das
@@ -102,11 +95,6 @@ struct DeviceRecord
   NimBLEAddress address;
   uint8_t       failedConnectCount;
   uint32_t      nextConnectAllowedAtMs;
-
-  // Eigene Wartezeit fuer den Versuch auf Verdacht bei fremdem Host. Bewusst
-  // getrennt von nextConnectAllowedAtMs: die dort gesetzte Wartezeit wird von
-  // einem Sync-Druck aufgehoben, diese hier nicht.
-  uint32_t      nextForeignHostAttemptAtMs;
 
   uint32_t      lastScanLogAtMs;
   bool          hasLoggedOnce;
@@ -167,7 +155,6 @@ static void initializeDeviceRecord(DeviceRecord &record, const NimBLEAddress &ad
   record.address                = address;
   record.failedConnectCount     = 0;
   record.nextConnectAllowedAtMs = 0;
-  record.nextForeignHostAttemptAtMs = 0;
   record.lastScanLogAtMs        = 0;
   record.hasLoggedOnce          = false;
   record.lastSeenAtMs           = millis();
@@ -1202,40 +1189,34 @@ class Switch2ScanCallbacks : public NimBLEScanCallbacks
     const bool mayConnectWithoutThrottle =
         isPairingMode || isAddressedToUs || hasKeyForThisController;
 
-    // Fremder Host UND kein Schluessel: nicht mehr stillschweigend aufgeben,
-    // aber auch nicht haemmern. Ein Versuch je FOREIGN_HOST_RETRY_INTERVAL_MS
-    // genuegt. Weist der Controller uns wirklich ab (reason=574), uebernimmt
-    // registerFailedConnectAttempt() mit dem bestehenden Backoff; der
-    // dokumentierte Cooldown bleibt damit ausgeschlossen.
+    // Fremder Host UND kein Schluessel: nicht verbinden.
+    //
+    // Hier stand kurzzeitig ein gedrosselter "Versuch auf Verdacht", um die
+    // Annahme zu pruefen, dass ein solcher Controller uns abweist. Die Pruefung
+    // ist durch: vier von vier Versuchen kamen mit reason=574 zurueck, also
+    // HCI 0x3E auf ein gerichtetes Advertisement. Das ist kein Zufall mehr.
+    //
+    // Der Versuch war dabei nicht bloss nutzlos, sondern schaedlich: jeder
+    // stoppt den Scan, belegt die Funkstrecke und setzt eine Wartezeit auf das
+    // Geraet. Mit zwei abweisenden Controllern im Raum wechseln sich die
+    // Fehlversuche ab, und der Scan kommt kaum noch zum Scannen.
+    //
+    // Ein gespeicherter Schluessel bleibt der Ausweg (mayConnectWithoutThrottle
+    // oben), und 'f' erzwingt weiterhin einen einzelnen Versuch.
     if (!mayConnectWithoutThrottle)
     {
-      if (shouldForceNextConnect)
+      if (!shouldForceNextConnect)
       {
-        // Einmalig: Drosselung und Wartezeit beiseite, weil es eine
-        // ausdrueckliche Nutzeraktion ist - wie ein frischer Sync-Druck.
-        shouldForceNextConnect         = false;
-        record->failedConnectCount     = 0;
-        record->nextConnectAllowedAtMs = 0;
-        Serial.println("[SCAN]    -> 'f': Versuche trotz fremder Host-Adresse.");
-        Serial.println("[SCAN]       reason=574 hiesse, er weist uns wirklich ab.");
-      }
-      else if (record->nextForeignHostAttemptAtMs != 0 &&
-               static_cast<int32_t>(nowMs - record->nextForeignHostAttemptAtMs) < 0)
-      {
-        if (shouldLogAdvertisement)
-        {
-          Serial.printf("[SCAN]    -> fremder Host und kein Schluessel, naechster Versuch in %u s.\n",
-                        static_cast<unsigned>(
-                            (record->nextForeignHostAttemptAtMs - nowMs) / 1000 + 1));
-        }
         return;
       }
-      else
-      {
-        record->nextForeignHostAttemptAtMs = nowMs + FOREIGN_HOST_RETRY_INTERVAL_MS;
-        Serial.println("[SCAN]    -> Fremder Host, kein Schluessel: ein Versuch auf Verdacht.");
-        Serial.println("[SCAN]       reason=574 hiesse, er weist uns wirklich ab.");
-      }
+
+      // Einmalig: Filter und Wartezeit beiseite, weil es eine ausdrueckliche
+      // Nutzeraktion ist - wie ein frischer Sync-Druck.
+      shouldForceNextConnect         = false;
+      record->failedConnectCount     = 0;
+      record->nextConnectAllowedAtMs = 0;
+      Serial.println("[SCAN]    -> 'f': Versuche trotz fremder Host-Adresse.");
+      Serial.println("[SCAN]       reason=574 hiesse, er weist uns wirklich ab.");
     }
 
     // Frischer Sync-Tastendruck ist eine bewusste Nutzeraktion: Backoff aus
@@ -1331,6 +1312,48 @@ void beginControllerConnections()
   scan->start(0, false, true);
 
   Serial.println("[SCAN]  Scanne... Joy-Con mit gedrueckter Sync-Taste in Pairing-Modus bringen.");
+}
+
+// --- Scan-Wache -------------------------------------------------------------
+//
+// Der Scan wird an mehreren Stellen gestoppt und wieder angeworfen: im
+// Scan-Callback vor dem Vormerken, nach einem Fehlversuch, beim Trennen, am
+// Ende von connectPendingController(). Bleibt er an einer dieser Stellen
+// liegen, ist die Firmware von aussen tot: es kommt keine Zeile mehr, kein
+// Controller wird mehr gefunden, und nichts im Log sagt warum. Von aussen sieht
+// das aus wie "erkennt gar nichts mehr".
+//
+// Dass jede dieser Stellen den Neustart einzeln richtig macht, ist eine
+// Annahme, die nur so lange haelt, wie niemand eine neue Stelle hinzufuegt.
+// Deshalb eine Wache: laeuft kein Scan und steht auch kein Verbindungsversuch
+// an, wird er angeworfen und das gemeldet.
+static constexpr uint32_t SCAN_WATCHDOG_INTERVAL_MS = 3000;
+
+void keepScanRunning()
+{
+  static uint32_t lastCheckedAtMs = 0;
+
+  const uint32_t nowMs = millis();
+  if (nowMs - lastCheckedAtMs < SCAN_WATCHDOG_INTERVAL_MS)
+  {
+    return;
+  }
+  lastCheckedAtMs = nowMs;
+
+  // Ein vorgemerkter Verbindungsversuch darf den Scan absichtlich anhalten.
+  if (hasPendingConnectAddress)
+  {
+    return;
+  }
+
+  NimBLEScan *scan = NimBLEDevice::getScan();
+  if (scan->isScanning())
+  {
+    return;
+  }
+
+  Serial.println("[SCAN]  Scan lag still - Wache startet ihn neu.");
+  scan->start(0, false, true);
 }
 
 void connectPendingController()
