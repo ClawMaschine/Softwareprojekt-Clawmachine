@@ -7,11 +7,11 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 try:
-    from python_server.camera import Camera
-    from python_server.configuration_loader import load_camera_configuration
+    from python_server.camera import create_camera
+    from python_server.configuration_loader import load_camera_configuration, load_mqtt_configuration
 except ModuleNotFoundError:
-    from camera import Camera
-    from configuration_loader import load_camera_configuration
+    from camera import create_camera
+    from configuration_loader import load_camera_configuration, load_mqtt_configuration
 
 
 # Multipart-Trenner für den MJPEG-Stream — beliebiger, aber eindeutiger String,
@@ -19,13 +19,8 @@ except ModuleNotFoundError:
 MJPEG_STREAM_BOUNDARY = "frame"
 
 camera_configuration = load_camera_configuration()
-camera = Camera(
-    device_index=camera_configuration.device_index,
-    jpeg_quality=camera_configuration.jpeg_quality,
-    frame_width=camera_configuration.frame_width,
-    frame_height=camera_configuration.frame_height,
-    frame_rate=camera_configuration.frame_rate,
-)
+# USB-Webcam oder ESP32-CAM, je nach [camera] source in config.ini
+camera = create_camera(camera_configuration, load_mqtt_configuration())
 
 
 @asynccontextmanager
