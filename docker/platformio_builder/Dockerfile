@@ -1,5 +1,5 @@
 # Build-Umgebung fuer die ESP32-Firmware (PlatformIO), genutzt von
-# scripts/dev/ota_update.py — damit auf dem Server kein PlatformIO installiert
+# `uv run manage ota` (clawmachine_manage/ota.py) — damit auf dem Server kein PlatformIO installiert
 # sein muss. Wird beim ersten Aufruf automatisch gebaut.
 FROM python:3.11-slim
 

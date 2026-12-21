@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
+# Veraltet – leitet weiter an: uv run manage logs mqtt-broker
 set -euo pipefail
-
-script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repository_root_directory="$(cd "$script_directory/../.." && pwd)"
-
-docker compose -f "$repository_root_directory/docker/docker-compose.yml" logs -f mqtt-broker
+exec python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/forward_to_manage.py" logs mqtt-broker "$@"

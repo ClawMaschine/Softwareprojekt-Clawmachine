@@ -6,130 +6,119 @@ Steuerbarer Greifautomat auf Basis von ESP32-Boards, einem zentralen Python-Serv
 
 ## Schnellstart
 
+Alle Verwaltungsaufgaben laufen über ein Werkzeug: **`uv run manage <befehl>`**
+(Paket `clawmachine_manage/`, Python-Abhängigkeiten in `pyproject.toml` + `uv.lock`).
+`uv run manage --help` bzw. `uv run manage <befehl> --help` zeigt alle Optionen.
+
 ### Lokale Entwicklung (Entwicklungsrechner)
 
 ```bash
-./scripts/setup/init_project.sh
-python3 scripts/run/start_project.py
+./scripts/setup/init_project.sh      # installiert uv falls nötig, dann: manage setup dev
+uv run manage start
 ```
 
-`init_project.sh` erkennt automatisch den Paketmanager (apt, pacman/Arch, brew) und richtet die Python-Virtualenv ein. Beim ersten Ausführen wird außerdem `config.local.ini` aus der Vorlage angelegt.
+`setup dev` richtet PlatformIO, die Bluepad32-/ESP-IDF-Komponenten und `config.local.ini` (aus der Vorlage) ein.
+Die Python-Abhängigkeiten installiert `uv sync`.
 
-### Server-Setup (Ubuntu Server, als root)
+### Server-Setup (Ubuntu / Raspberry Pi)
 
 ```bash
-sudo python3 scripts/setup/setup_server.py
-python3 scripts/run/start_project.py
+./scripts/setup/setup_server.sh      # installiert uv falls nötig, dann: manage setup server
+uv run manage start
 ```
 
-`setup_server.py` ist eine interaktive TUI: zeigt Systemzustand, plant die Schritte (Docker, Python-Deps, WLAN-Hotspot) und fragt vor der Ausführung nach Bestätigung.
+Ist uv schon installiert, reicht `uv run manage setup server`. Befehle, die root brauchen, fragen selbst per `sudo` nach.
+Der Ablauf zeigt den Systemzustand, plant die Schritte (Docker, uv sync, WLAN-Hotspot, Mosquitto-Passwortdatei) und fragt vor der Ausführung nach Bestätigung.
 
 ---
 
-## Scripts – Übersicht und Aufruf-Reihenfolge
+## `manage` – Befehle
 
-### Alle Scripts auf einen Blick
+| Befehl | Zweck |
+|---|---|
+| `manage start` | Alle Docker-Services bauen + starten, danach Server-Logs live (Strg+C: Container laufen weiter) |
+| `manage stop` | Alle Docker-Services stoppen (`captive-dns` bleibt für den Hotspot an) |
+| `manage dashboard` | Alle Services starten, ein Log-Tile pro Container; Strg+C stoppt alle Container |
+| `manage logs [service]` | Logs eines Services live (Standard: `mqtt-broker`) |
+| `manage mqtt-messages [topic]` | Alle MQTT-Nachrichten mitschneiden (Standard: `#`) |
+| `manage broker-password <user>` | Passwort eines MQTT-Benutzers setzen |
+| `manage emulate [emulated\|steering]` | Simulierten ESP32 starten (`emulated` = nur Uptime, `steering` = Tastatursteuerung X/Y/Z + Klaue) |
+| `manage ota <env> [--no-build] …` | Firmware bauen und OTA-Update per MQTT anstoßen |
+| `manage generate firmware-config` | `config.ini` → `include/firmware_config.h` |
+| `manage generate frontend-environment` | `config.ini` → `frontend/src/environments/environment.ts` |
+| `manage setup dev [-y]` | Lokale Entwicklungsumgebung einrichten |
+| `manage setup server [-y]` | Server einrichten (root) |
+| `manage setup hotspot [-y] [--uninstall]` | WLAN-Hotspot einrichten bzw. zurückbauen (root) |
+| `manage setup install-debs` | `.deb`-Pakete aus `data/deb_files/` installieren (Offline, root) |
 
-| Script | Ort | Zweck |
-|---|---|---|
-| `setup_server.py` | `scripts/setup/` | **Server-Einrichtung (TUI)** – Docker, Python-Deps, Hotspot |
-| `setup_server.sh` | `scripts/setup/` | Server-Einrichtung ohne TUI (legacy) |
-| `setup_hotspot.py` | `scripts/setup/` | **Hotspot-Einrichtung (TUI)** – wlan0/wlo1 als Access Point |
-| `init_project.sh` | `scripts/setup/` | Lokale Entwicklungsumgebung einrichten (apt/pacman/brew) |
-| `install_python_dependencies.sh` | `scripts/setup/` | `.venv` erstellen + `requirements.txt` installieren |
-| `install_deb_files_on_raspberry.sh` | `scripts/setup/` | `.deb`-Pakete aus `data/deb_files/` installieren (Offline) |
-| `start_project.py` | `scripts/run/` | **Projekt starten (TUI)** – alle Docker-Services bauen/starten, Server-Logs live |
-| `stop_project.py` | `scripts/run/` | **Projekt stoppen (TUI)** – alle Docker-Services stoppen |
-| `run_project.py` | `scripts/run/` | **Projekt-Dashboard (TUI)** – startet alle Services, zeigt jeden Container in eigenem Log-Tile; Strg+C stoppt alle Container |
-| `generate_firmware_config.py` | `scripts/dev/` | `config.ini` → `include/firmware_config.h` |
-| `run_emulated_esp_once.sh` | `scripts/dev/` | Simulierten ESP32 starten (`emulated` = nur Uptime, `steering` = Tastatursteuerung X/Y/Z + Klaue) |
-| `mqtt_broker_logs.sh` | `scripts/dev/` | Broker-Logs live anzeigen |
-| `mqtt_message_logs.sh` | `scripts/dev/` | Alle MQTT-Nachrichten mitschneiden (`#`) |
+Die alten Skripte unter `scripts/` (z.B. `python3 scripts/run/start_project.py`) gibt es weiterhin als
+dünne Wrapper, die an `manage` weiterleiten. Eigene Logik haben nur noch `scripts/setup/setup_server.sh` und
+`scripts/setup/init_project.sh` (installieren uv beim ersten Mal) sowie der PlatformIO-Buildhook
+`scripts/dev/add_network_include.py`.
 
 ---
 
-### Aufruf-Graph
+### Abläufe
 
 ```
 ╔══════════════════════════════════════════════════════════════════╗
-║  EINMALIG – Lokale Entwicklung (Dev-PC)                         ║
+║  EINMALIG – Lokale Entwicklung (Dev-PC)                          ║
 ╚══════════════════════════════════════════════════════════════════╝
 
-  scripts/setup/init_project.sh
-  │   - Erkennt Paketmanager (apt / pacman / brew)
-  │   - Legt config.local.ini aus Vorlage an
-  └──► scripts/setup/install_python_dependencies.sh
-           - Erstellt .venv, installiert requirements.txt
+  ./scripts/setup/init_project.sh
+  ├── uv installieren (falls nicht vorhanden)
+  ├── uv sync                         (.venv aus pyproject.toml + uv.lock)
+  └── uv run manage setup dev
+          - PlatformIO-Python-Umgebung + Projektabhängigkeiten
+          - Bluepad32-/ESP-IDF-Komponenten in local_components/
+          - config.local.ini aus Vorlage
 
 
 ╔══════════════════════════════════════════════════════════════════╗
-║  EINMALIG – Server-Setup (Raspberry Pi, als root)               ║
+║  EINMALIG – Server-Setup (Raspberry Pi)                          ║
 ╚══════════════════════════════════════════════════════════════════╝
 
-  sudo python3 scripts/setup/setup_server.py        ← TUI ✦
-  │   - Zeigt Systemzustand + geplante Schritte
+  ./scripts/setup/setup_server.sh     (bzw. uv run manage setup server)  ← TUI ✦
+  ├── uv installieren + uv sync
   ├── apt-get update / upgrade
-  ├── Docker CE + Compose installieren
-  ├── python3, pip, venv, mosquitto-clients
-  ├── scripts/setup/install_python_dependencies.sh
-  └── scripts/setup/setup_hotspot.py                ← TUI ✦
-          - Erkennt WLAN-Interface (wlan0 / wlo1)
-          - Liest SSID + Passwort aus config.ini
-          - Konfiguriert hostapd + dnsmasq
+  ├── Docker CE + Compose installieren, Benutzer → docker-Gruppe
+  ├── mosquitto-clients
+  ├── manage setup hotspot            ← TUI ✦
+  │       - Erkennt WLAN-Interface (wlan0 / wlo1)
+  │       - Liest SSID + Passwort aus config.ini
+  │       - Konfiguriert hostapd + dnsmasq + Boot-Dienst
+  └── Mosquitto-Passwortdatei aus config.ini
 
 
 ╔══════════════════════════════════════════════════════════════════╗
-║  NACH JEDER config.ini-ÄNDERUNG (Dev-PC)                        ║
+║  NACH JEDER config.ini-ÄNDERUNG (Dev-PC)                         ║
 ╚══════════════════════════════════════════════════════════════════╝
 
-  python scripts/dev/generate_firmware_config.py
+  uv run manage generate firmware-config
   │   Liest config.ini (+ config.local.ini)
   └── Schreibt include/firmware_config.h
-          └──► pio run -e claw_1 / claw_3 / ...   (ESP flashen)
+          └──► pio run -e <env>   (ESP flashen)
 
 
 ╔══════════════════════════════════════════════════════════════════╗
-║  Projekt starten (Ubuntu Server)                       ║
+║  Projekt starten / stoppen                                       ║
 ╚══════════════════════════════════════════════════════════════════╝
 
-  python3 scripts/run/start_project.py               ← TUI ✦
-  ├── docker compose build        (mqtt-broker, captive-dns, frontend, server)
-  ├── docker compose up -d        (alle Services, Server läuft im Container)
-  │       Port 1883 + 9001 (Broker), 80 (Frontend)
-  └── docker compose logs -f server   (Live-Logs)
-          │
-          Strg+C ──► Log-Anzeige beendet, Container laufen weiter
+  uv run manage start                 ← TUI ✦
+  ├── Mosquitto-Passwortdatei sicherstellen
+  ├── docker compose build        (mqtt-broker, captive-dns, frontend, server, second_page)
+  ├── docker compose up -d
+  └── docker compose logs -f server   (Strg+C → Container laufen weiter)
 
+  uv run manage stop                  ← TUI ✦
+  └── alle Services stoppen + entfernen, captive-dns bleibt an
 
-╔══════════════════════════════════════════════════════════════════╗
-║  Projekt stoppen                                       ║
-╚══════════════════════════════════════════════════════════════════╝
-
-  python3 scripts/run/stop_project.py                 ← TUI ✦
-  └── docker compose down         (alle Services)
-
-
-╔══════════════════════════════════════════════════════════════════╗
-║  Projekt starten + überwachen (Dashboard)               ║
-╚══════════════════════════════════════════════════════════════════╝
-
-  python3 scripts/run/run_project.py                  ← TUI ✦
-  ├── docker compose build + up -d   (alle Services)
-  ├── Ein Log-Tile pro Container (mqtt-broker, captive-dns, frontend, server)
-  └── Strg+C ──► docker compose down (alle Container werden gestoppt)
-
-
-╔══════════════════════════════════════════════════════════════════╗
-║  ENTWICKLUNG / DEBUG (jederzeit)                                 ║
-╚══════════════════════════════════════════════════════════════════╝
-
-  scripts/dev/generate_firmware_config.py   config.ini → firmware_config.h
-  scripts/dev/run_emulated_esp_once.sh      Simulierter ESP32
-  scripts/dev/mqtt_broker_logs.sh           Broker-Logs
-  scripts/dev/mqtt_message_logs.sh          Alle MQTT-Nachrichten live
+  uv run manage dashboard             ← TUI ✦
+  ├── build + up -d, ein Log-Tile pro Container
+  └── Strg+C ──► docker compose down
 ```
 
-> **✦ TUI-Scripts** zeigen vor der Ausführung den aktuellen Systemzustand,
+> **✦ TUI-Befehle** zeigen vor der Ausführung den aktuellen Systemzustand,
 > die geplanten Änderungen und fragen nach Bestätigung.
 > Sie sind idempotent – mehrfach ausführbar.
 

@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
+# Veraltet – leitet weiter an: uv run manage mqtt-messages
 set -euo pipefail
-
-docker exec -i mqtt-broker mosquitto_sub -h localhost -p 1883 -t "#" -v
+exec python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/forward_to_manage.py" mqtt-messages "$@"

@@ -96,16 +96,25 @@ einmalig über `clawmachine/<name>/registered`.
 
 ---
 
-## Python-Server starten
+## Python-Projekt (uv) und `manage`
+
+Python-Abhängigkeiten stehen in `pyproject.toml` + `uv.lock` (Repo-Root), nicht mehr in `requirements.txt`.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r python_server/requirements.txt
-python -m python_server
+uv sync                          # .venv anlegen/aktualisieren
+uv run clawmachine-server        # Python-Server lokal starten (ohne Docker)
+uv run manage --help             # Projektverwaltung: start, stop, dashboard, logs, setup, generate, ota, ...
+uv run manage start              # alle Docker-Services bauen + starten
 ```
 
-Konfiguration: `python_server/config.ini`
+- `manage` ist das Paket `clawmachine_manage/` (Typer-CLI in `cli.py`, Fachlogik je Modul).
+  Neue Verwaltungsaufgaben dort als Befehl ergänzen, nicht als neues Skript unter `scripts/`.
+- `scripts/` enthält nur noch Wrapper, die an `manage` weiterleiten, plus die uv-Bootstrap-Skripte
+  `scripts/setup/{setup_server,init_project}.sh` und den PlatformIO-Hook `scripts/dev/add_network_include.py`.
+- `clawmachine_manage/generate.py` bleibt reine Standardbibliothek: der Frontend-Docker-Build ruft es direkt auf.
+- `typer`/`rich` sind in der `dev`-Gruppe; das Server-Image nutzt `uv sync --no-dev`.
+
+Konfiguration: `config.ini` (+ optional `config.local.ini`) im Repo-Root
 
 ---
 
@@ -137,9 +146,9 @@ src_claw_player_input/      ← Firmware Joy-Con Bluetooth-Empfänger
 src_claw_server/            ← Firmware Control Panel
 python_server/              ← Zentrale Steuerlogik auf Raspberry Pi (FastAPI + MQTT)
 docker/                     ← Docker Compose für MQTT-Broker (Mosquitto)
-scripts/setup/              ← Einmalige Einrichtung (init_project, setup_server, Python-Deps)
-scripts/run/                ← Tägliche Nutzung (start/stop Projekt und MQTT-Broker)
-scripts/dev/                ← Entwicklung/Debugging (Logs, ESP-Emulator, firmware_config generieren)
+pyproject.toml, uv.lock     ← Python-Projekt (uv): Server + manage
+clawmachine_manage/         ← `uv run manage …`: Docker-Services, Setup, OTA, Generatoren, Emulator
+scripts/                    ← Veraltete Wrapper → manage; uv-Bootstrap in scripts/setup/*.sh
 ```
 
 ---
