@@ -108,8 +108,8 @@ uint8_t JoyConControlState::largestChangeComparedTo(const JoyConControlState &ot
   return largestChange;
 }
 
-// Stick-Auslenkung hinter der Schwelle auf 0-100 % umrechnen und auf
-// JOYCON_PERCENT_STEP runden. Unter der Schwelle 0.
+// Steht der Stick weit genug, gilt volle Geschwindigkeit: der Stick wirkt wie
+// eine Taste. Unter der Schwelle 0.
 //
 // previousPercent ist der zuletzt ermittelte Wert dieser Richtung: war sie
 // schon aktiv, gilt die niedrigere Freigabeschwelle (Hysterese).
@@ -126,34 +126,49 @@ static uint8_t convertStickDeflectionToPercent(int8_t  signedPercent,
     return 0;
   }
 
-  // Oberhalb der Freigabeschwelle weiter nach der Aktivierungsschwelle
-  // skalieren, damit die Geschwindigkeit bei 30 % Auslenkung bei 0 % beginnt.
-  int16_t scaledPercent = (directedPercent - JOYCON_STICK_DIRECTION_THRESHOLD_PERCENT) * 100 /
-                          (100 - JOYCON_STICK_DIRECTION_THRESHOLD_PERCENT);
-  if (scaledPercent < 0)
-  {
-    scaledPercent = 0;
-  }
+  // Keine Abstufung nach Auslenkung: oberhalb der Schwelle wird immer 100 %
+  // gesendet. Die Geschwindigkeit wird damit allein am Server eingestellt
+  // (xy_percent / z_percent in config.ini bzw. ueber die Weboberflaeche),
+  // nicht mehr daran, wie weit der Stick gedrueckt wird.
+  //
+  // Die Hysterese oben bleibt noetig: ohne sie wechselt eine Richtung dicht an
+  // der Schwelle staendig zwischen 0 und 100, und die Achse zuckt.
+  return JOYCON_BUTTON_PRESSED_PERCENT;
 
-  int16_t roundedPercent =
-      (scaledPercent + JOYCON_PERCENT_STEP / 2) / JOYCON_PERCENT_STEP * JOYCON_PERCENT_STEP;
-  if (roundedPercent > 100)
-  {
-    roundedPercent = 100;
-  }
+  // --- Vorherige Fassung: Geschwindigkeit nach Auslenkung -------------------
+  //
+  // Rechnete die Auslenkung linear auf 0-100 % um: 30 % Stick ergab 0 %,
+  // Vollausschlag 100 %. Zum Zurueckschalten das return oben entfernen und
+  // diesen Block wieder einkommentieren.
 
-  // Zwischen Freigabe- und Aktivierungsschwelle ergibt die Skalierung 0 - eine
-  // schon aktive Richtung wuerde dort trotz Hysterese auf "losgelassen"
-  // zurueckfallen und an der Schwelle staendig zwischen Start und Stopp
-  // wechseln. Sie bleibt deshalb auf dem kleinsten Schritt stehen, bis die
-  // Auslenkung wirklich unter die Freigabeschwelle faellt (dann greift der
-  // fruehe Ausstieg oben).
-  if (roundedPercent == 0 && previousPercent > 0)
-  {
-    roundedPercent = JOYCON_PERCENT_STEP;
-  }
-
-  return static_cast<uint8_t>(roundedPercent);
+//   // Oberhalb der Freigabeschwelle weiter nach der Aktivierungsschwelle
+//   // skalieren, damit die Geschwindigkeit bei 30 % Auslenkung bei 0 % beginnt.
+//   int16_t scaledPercent = (directedPercent - JOYCON_STICK_DIRECTION_THRESHOLD_PERCENT) * 100 /
+//                           (100 - JOYCON_STICK_DIRECTION_THRESHOLD_PERCENT);
+//   if (scaledPercent < 0)
+//   {
+//     scaledPercent = 0;
+//   }
+//
+//   int16_t roundedPercent =
+//       (scaledPercent + JOYCON_PERCENT_STEP / 2) / JOYCON_PERCENT_STEP * JOYCON_PERCENT_STEP;
+//   if (roundedPercent > 100)
+//   {
+//     roundedPercent = 100;
+//   }
+//
+//   // Zwischen Freigabe- und Aktivierungsschwelle ergibt die Skalierung 0 - eine
+//   // schon aktive Richtung wuerde dort trotz Hysterese auf "losgelassen"
+//   // zurueckfallen und an der Schwelle staendig zwischen Start und Stopp
+//   // wechseln. Sie bleibt deshalb auf dem kleinsten Schritt stehen, bis die
+//   // Auslenkung wirklich unter die Freigabeschwelle faellt (dann greift der
+//   // fruehe Ausstieg oben).
+//   if (roundedPercent == 0 && previousPercent > 0)
+//   {
+//     roundedPercent = JOYCON_PERCENT_STEP;
+//   }
+//
+//   return static_cast<uint8_t>(roundedPercent);
 }
 
 JoyConControlState readControlStateFromReport(Switch2ControllerType     controllerType,
