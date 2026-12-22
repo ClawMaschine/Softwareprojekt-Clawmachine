@@ -17,7 +17,7 @@
 #endif
 
 #ifndef CLAW_MQTT_BROKER_HOST
-#define CLAW_MQTT_BROKER_HOST "192.168.0.103"
+#define CLAW_MQTT_BROKER_HOST "127.0.0.1"
 #endif
 
 #ifndef CLAW_MQTT_BROKER_PORT

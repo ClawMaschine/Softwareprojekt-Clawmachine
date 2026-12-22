@@ -79,6 +79,40 @@ services:
       # falls die Kamera nicht an /dev/video0 hängt
       - "/dev/video0:/dev/video0"
 
+  # Admin-Web-UI: Services starten/stoppen, Logs, Projekt aktualisieren, OTA.
+  # Erreichbar unter http://<server>:8090/ (Passwort: [admin] in config.local.ini).
+  # Die ${CLAWMACHINE_*}-Werte schreibt `uv run manage` nach docker/.env —
+  # deshalb dieses Projekt immer zuerst per `uv run manage start` starten.
+  admin:
+    build:
+      context: .. # Repo-Root
+      dockerfile: docker/admin/Dockerfile
+      args:
+        ADMIN_UID: ${CLAWMACHINE_UID:-1000}
+        ADMIN_GID: ${CLAWMACHINE_GID:-1000}
+    image: clawmachine-admin
+    container_name: clawmachine-admin
+    restart: unless-stopped
+    networks:
+      - clawmachine_network
+    # Zugriff auf den Docker-Socket des Hosts (Gruppe docker)
+    group_add:
+      - "${CLAWMACHINE_DOCKER_GID:-999}"
+    environment:
+      CLAWMACHINE_INSIDE_ADMIN_CONTAINER: "1"
+      PYTHONPATH: ${CLAWMACHINE_REPOSITORY_PATH:?docker/.env fehlt - zuerst uv run manage start ausfuehren}
+    working_dir: ${CLAWMACHINE_REPOSITORY_PATH:?docker/.env fehlt - zuerst uv run manage start ausfuehren}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Repo unter DEMSELBEN Pfad wie auf dem Host: docker compose löst relative
+      # Bind-Mounts (z.B. ../firmware_updates) zu Host-Pfaden auf, und die stimmen
+      # nur dann, wenn der Pfad im Container gleich ist.
+      - ${CLAWMACHINE_REPOSITORY_PATH:?docker/.env fehlt - zuerst uv run manage start ausfuehren}:${CLAWMACHINE_REPOSITORY_PATH:?docker/.env fehlt - zuerst uv run manage start ausfuehren}
+      # SSH-Schlüssel des Repo-Besitzers für git pull (origin ist eine SSH-URL)
+      - ${CLAWMACHINE_SSH_DIRECTORY:?docker/.env fehlt - zuerst uv run manage start ausfuehren}:/home/admin/.ssh:ro
+    ports:
+      - "0.0.0.0:8090:8090"
+
 networks:
   clawmachine_network:
     driver: bridge

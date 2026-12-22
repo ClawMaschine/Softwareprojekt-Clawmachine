@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clawmachine Admin</title>
+<style>
+  :root {
+    --background: #f4f5f7; --surface: #ffffff; --border: #d9dce1; --text: #1d2330;
+    --muted: #667085; --accent: #2457c5; --danger: #b42318; --ok: #157f3b; --warn: #b54708;
+    --console: #11151c; --console-text: #d6dbe4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #12151b; --surface: #1b1f27; --border: #2e3440; --text: #e6e9ef;
+      --muted: #98a2b3; --accent: #6f9bff; --danger: #f97066; --ok: #47cd89; --warn: #fdb022;
+      --console: #0b0d11;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--background); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 14px 24px;
+           background: var(--surface); border-bottom: 1px solid var(--border); }
+  header h1 { font-size: 18px; margin: 0; }
+  header .git { color: var(--muted); font-size: 13px; flex: 1; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 24px 40px; display: grid; gap: 20px; }
+  section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; }
+  section h2 { font-size: 15px; margin: 0 0 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select, input { font: inherit; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface);
+           color: var(--text); cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  button.small { padding: 3px 8px; font-size: 13px; }
+  select, input { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
+                  background: var(--surface); color: var(--text); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  td.actions { white-space: nowrap; }
+  .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .state.running::before { background: var(--ok); }
+  .state.exited::before, .state.dead::before { background: var(--danger); }
+  .state.restarting::before, .state.created::before { background: var(--warn); }
+  .muted { color: var(--muted); font-size: 13px; }
+  pre.console { background: var(--console); color: var(--console-text); border-radius: 6px; padding: 10px 12px;
+                margin: 10px 0 0; height: 360px; overflow: auto; font: 12.5px/1.4 ui-monospace, monospace;
+                white-space: pre-wrap; word-break: break-word; }
+  .job-state { font-weight: 600; }
+  .job-state.ok { color: var(--ok); } .job-state.failed { color: var(--danger); } .job-state.running { color: var(--accent); }
+  .banner { padding: 10px 24px; background: var(--warn); color: #fff; font-weight: 600; }
+  .login { max-width: 360px; margin: 12vh auto; }
+  .login input { width: 100%; margin: 8px 0 12px; }
+  .error { color: var(--danger); min-height: 1.4em; }
+  .two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 900px) { .two-columns { grid-template-columns: 1fr; } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="connection-banner" class="banner" hidden>Admin-Web-UI nicht erreichbar (startet sie gerade neu?) — versuche es weiter …</div>
+
+<!-- Anmeldung -->
+<section id="login-view" class="login" hidden>
+  <h2>Clawmachine Admin</h2>
+  <p id="no-password-hint" class="muted" hidden>
+    Es ist noch kein Admin-Passwort gesetzt. In <code>config.local.ini</code> auf dem Server eintragen:<br>
+    <code>[admin]</code><br><code>password = …</code>
+  </p>
+  <form id="login-form">
+    <label for="password-input">Passwort</label>
+    <input id="password-input" type="password" autocomplete="current-password" required>
+    <div id="login-error" class="error"></div>
+    <button class="primary" type="submit">Anmelden</button>
+  </form>
+</section>
+
+<!-- Verwaltung -->
+<div id="admin-view" hidden>
+  <header>
+    <h1>Clawmachine Admin</h1>
+    <div class="git" id="git-state"></div>
+    <button id="logout-button" class="small">Abmelden</button>
+  </header>
+
+  <main>
+    <section>
+      <h2>Gesamtsystem</h2>
+      <div class="row">
+        <button class="primary job-button" data-action="start-all">Alle bauen und starten</button>
+        <button class="danger job-button" data-action="stop-all"
+                data-confirm="Alle Services stoppen? (captive-dns und Admin-Web-UI bleiben an)">Alle stoppen</button>
+        <button class="job-button" data-action="update"
+                data-confirm="Projekt aktualisieren? git pull, danach werden alle Services neu gebaut und gestartet. Die Admin-Web-UI startet zum Schluss kurz neu.">Projekt aktualisieren</button>
+        <button class="job-button" data-action="generate-firmware-config">firmware_config.h erzeugen</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Services</h2>
+      <table>
+        <thead><tr><th>Service</th><th>Zustand</th><th>Status</th><th>Ports</th><th></th></tr></thead>
+        <tbody id="service-table"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Firmware per OTA</h2>
+      <div class="row">
+        <select id="ota-environment"></select>
+        <button class="job-button" data-action="ota">Bauen und per WLAN flashen</button>
+        <span class="muted">Das Board muss laufen und mit dem Broker verbunden sein.</span>
+      </div>
+    </section>
+
+    <div class="two-columns">
+      <section>
+        <h2>Ausgabe: <span id="job-title" class="muted">noch kein Befehl</span></h2>
+        <div class="row"><span id="job-state" class="job-state"></span></div>
+        <pre id="job-output" class="console"></pre>
+      </section>
+
+      <section>
+        <h2>Logs</h2>
+        <div class="row">
+          <select id="log-service"></select>
+          <button id="log-refresh" class="small">Neu laden</button>
+          <label class="muted"><input id="log-auto-refresh" type="checkbox" checked> automatisch</label>
+        </div>
+        <pre id="log-output" class="console"></pre>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+const OVERVIEW_INTERVAL_MILLISECONDS = 3000;
+const JOB_INTERVAL_MILLISECONDS = 1000;
+const LOG_INTERVAL_MILLISECONDS = 3000;
+
+const elements = Object.fromEntries(
+  [...document.querySelectorAll("[id]")].map(element => [element.id.replace(/-./g, part => part[1].toUpperCase()), element])
+);
+
+let currentJobId = null;
+let jobOutputOffset = 0;
+let isJobRunning = false;
+let hasLoadedLogServices = false;
+
+class NotAuthenticatedError extends Error {}
+
+async function requestJson(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      credentials: "same-origin",
+    });
+  } catch (error) {
+    elements.connectionBanner.hidden = false;
+    throw error;
+  }
+  elements.connectionBanner.hidden = true;
+  if (response.status === 401) {
+    showLoginView();
+    throw new NotAuthenticatedError();
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body.detail || `HTTP ${response.status}`);
+  }
+  return body;
+}
+
+// ─── Anmeldung ───────────────────────────────────────────────────────────────
+
+async function showLoginView() {
+  elements.adminView.hidden = true;
+  elements.loginView.hidden = false;
+  try {
+    const session = await (await fetch("/api/session")).json();
+    elements.noPasswordHint.hidden = session.isPasswordConfigured;
+  } catch (error) { /* Banner zeigt den Verbindungsfehler */ }
+  elements.passwordInput.focus();
+}
+
+function showAdminView() {
+  elements.loginView.hidden = true;
+  elements.adminView.hidden = false;
+}
+
+elements.loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  elements.loginError.textContent = "";
+  try {
+    await requestJson("/api/login", {
+      method: "POST",
+      body: JSON.stringify({ password: elements.passwordInput.value }),
+    });
+    elements.passwordInput.value = "";
+    showAdminView();
+    refreshOverview();
+  } catch (error) {
+    if (!(error instanceof NotAuthenticatedError)) {
+      elements.loginError.textContent = error.message;
+    } else {
+      elements.loginError.textContent = "Falsches Passwort";
+    }
+  }
+});
+
+elements.logoutButton.addEventListener("click", async () => {
+  await requestJson("/api/logout", { method: "POST" }).catch(() => {});
+  showLoginView();
+});
+
+// ─── Übersicht ───────────────────────────────────────────────────────────────
+
+function createButton(label, action, service, extraClass = "") {
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.className = `small job-button ${extraClass}`;
+  button.dataset.action = action;
+  button.dataset.service = service;
+  button.disabled = isJobRunning;
+  return button;
+}
+
+function renderServices(services) {
+  elements.serviceTable.replaceChildren(...services.map(service => {
+    const row = document.createElement("tr");
+
+    const nameCell = document.createElement("td");
+    nameCell.textContent = service.name;
+    nameCell.style.fontWeight = "600";
+
+    const stateCell = document.createElement("td");
+    const stateLabel = document.createElement("span");
+    stateLabel.className = `state ${service.state.replace(/\s/g, "-")}`;
+    stateLabel.textContent = service.state + (service.health ? ` (${service.health})` : "");
+    stateCell.append(stateLabel);
+
+    const statusCell = document.createElement("td");
+    statusCell.className = "muted";
+    statusCell.textContent = service.status;
+
+    const portCell = document.createElement("td");
+    for (const port of service.publishedPorts) {
+      const link = document.createElement("a");
+      link.href = `http://${location.hostname}:${port}/`;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = port;
+      portCell.append(link, " ");
+    }
+
+    const actionCell = document.createElement("td");
+    actionCell.className = "actions";
+    if (service.isAdmin) {
+      actionCell.innerHTML = '<span class="muted">diese Seite</span>';
+    } else {
+      const isRunning = service.state === "running";
+      actionCell.append(
+        isRunning ? createButton("Stoppen", "service-stop", service.name, "danger")
+                  : createButton("Starten", "service-start", service.name),
+        " ",
+        createButton("Neu starten", "service-restart", service.name),
+        " ",
+        createButton("Neu bauen", "service-rebuild", service.name),
+      );
+    }
+
+    row.append(nameCell, stateCell, statusCell, portCell, actionCell);
+    return row;
+  }));
+}
+
+function renderGitState(git) {
+  const changes = git.changedFileCount ? ` · ${git.changedFileCount} lokal geänderte Datei(en)` : "";
+  elements.gitState.textContent = `${git.branch} · ${git.commit} (${git.commitAge})${changes}`;
+}
+
+function renderOtaEnvironments(environments) {
+  const selected = elements.otaEnvironment.value;
+  elements.otaEnvironment.replaceChildren(...environments.map(environment => new Option(environment, environment)));
+  if (environments.includes(selected)) elements.otaEnvironment.value = selected;
+}
+
+function renderLogServices(services) {
+  if (hasLoadedLogServices) return;
+  hasLoadedLogServices = true;
+  elements.logService.replaceChildren(...services.map(service => new Option(service.name, service.name)));
+  if (services.some(service => service.name === "server")) elements.logService.value = "server";
+  refreshLogs();
+}
+
+async function refreshOverview() {
+  try {
+    const overview = await requestJson("/api/overview");
+    showAdminView();
+    renderServices(overview.services);
+    renderGitState(overview.git);
+    renderOtaEnvironments(overview.otaEnvironments);
+    renderLogServices(overview.services);
+    if (overview.job && overview.job.id !== currentJobId) {
+      // Befehl, der von einem anderen Browser oder vor dem Neuladen gestartet wurde
+      followJob(overview.job.id, overview.job.title);
+    }
+    if (overview.job) setJobRunning(overview.job.isRunning);
+  } catch (error) { /* Banner bzw. Login zeigen den Fehler */ }
+}
+
+// ─── Befehle ─────────────────────────────────────────────────────────────────
+
+function setJobRunning(isRunning) {
+  isJobRunning = isRunning;
+  for (const button of document.querySelectorAll(".job-button")) button.disabled = isRunning;
+}
+
+function followJob(jobId, title) {
+  currentJobId = jobId;
+  jobOutputOffset = 0;
+  elements.jobTitle.textContent = title;
+  elements.jobOutput.textContent = "";
+  refreshJob();
+}
+
+async function refreshJob() {
+  if (currentJobId === null) return;
+  try {
+    const { job } = await requestJson(`/api/job?offset=${jobOutputOffset}`);
+    if (!job || job.id !== currentJobId) return;
+
+    if (job.lines.length) {
+      const isScrolledToBottom =
+        elements.jobOutput.scrollHeight - elements.jobOutput.scrollTop - elements.jobOutput.clientHeight < 30;
+      elements.jobOutput.textContent += job.lines.join("\n") + "\n";
+      if (isScrolledToBottom) elements.jobOutput.scrollTop = elements.jobOutput.scrollHeight;
+    }
+    jobOutputOffset = job.nextOffset;
+
+    if (job.isRunning) {
+      elements.jobState.className = "job-state running";
+      elements.jobState.textContent = "läuft …";
+    } else if (job.exitCode === 0) {
+      elements.jobState.className = "job-state ok";
+      elements.jobState.textContent = "fertig";
+    } else {
+      elements.jobState.className = "job-state failed";
+      elements.jobState.textContent = `fehlgeschlagen (Exit-Code ${job.exitCode})`;
+    }
+    setJobRunning(job.isRunning);
+  } catch (error) { /* nächster Versuch beim nächsten Intervall */ }
+}
+
+document.addEventListener("click", async event => {
+  const button = event.target.closest(".job-button");
+  if (!button || button.disabled) return;
+  if (button.dataset.confirm && !confirm(button.dataset.confirm)) return;
+
+  const action = button.dataset.action;
+  const body = { service: button.dataset.service || null };
+  if (action === "ota") {
+    body.environment = elements.otaEnvironment.value;
+    if (!confirm(`Firmware „${body.environment}“ bauen und per OTA flashen?`)) return;
+  }
+
+  try {
+    setJobRunning(true);
+    const { job } = await requestJson(`/api/actions/${action}`, { method: "POST", body: JSON.stringify(body) });
+    followJob(job.id, job.title);
+    refreshOverview();
+  } catch (error) {
+    if (error instanceof NotAuthenticatedError) return;
+    setJobRunning(false);
+    elements.jobTitle.textContent = "Fehler";
+    elements.jobState.className = "job-state failed";
+    elements.jobState.textContent = error.message;
+  }
+});
+
+// ─── Logs ────────────────────────────────────────────────────────────────────
+
+async function refreshLogs() {
+  const service = elements.logService.value;
+  if (!service) return;
+  try {
+    const { logs } = await requestJson(`/api/logs/${encodeURIComponent(service)}?tail=300`);
+    const isScrolledToBottom =
+      elements.logOutput.scrollHeight - elements.logOutput.scrollTop - elements.logOutput.clientHeight < 30;
+    elements.logOutput.textContent = logs || "(keine Logs)";
+    if (isScrolledToBottom) elements.logOutput.scrollTop = elements.logOutput.scrollHeight;
+  } catch (error) { /* Banner bzw. Login */ }
+}
+
+elements.logService.addEventListener("change", () => {
+  elements.logOutput.textContent = "";
+  refreshLogs().then(() => { elements.logOutput.scrollTop = elements.logOutput.scrollHeight; });
+});
+elements.logRefresh.addEventListener("click", refreshLogs);
+
+// ─── Start ───────────────────────────────────────────────────────────────────
+
+setInterval(() => { if (!elements.adminView.hidden) refreshOverview(); }, OVERVIEW_INTERVAL_MILLISECONDS);
+setInterval(() => { if (!elements.adminView.hidden && isJobRunning) refreshJob(); }, JOB_INTERVAL_MILLISECONDS);
+setInterval(() => {
+  if (!elements.adminView.hidden && elements.logAutoRefresh.checked) refreshLogs();
+}, LOG_INTERVAL_MILLISECONDS);
+
+fetch("/api/session")
+  .then(response => response.json())
+  .then(session => session.isAuthenticated ? refreshOverview() : showLoginView())
+  .catch(() => { elements.connectionBanner.hidden = false; setTimeout(() => location.reload(), 3000); });
+</script>
+</body>
+</html>

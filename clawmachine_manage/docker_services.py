@@ -1,5 +1,6 @@
 """Docker-Services des Projekts: starten, stoppen, Dashboard, Logs."""
 
+import shlex
 import signal
 import subprocess
 import threading
@@ -15,22 +16,31 @@ from rich.table import Table
 from rich.text import Text
 
 from clawmachine_manage.common import (
+    ADMIN_SERVICE,
+    COMPOSE_ENVIRONMENT_FILE_PATH,
     COMPOSE_FILE_PATH,
+    REPOSITORY_ROOT,
     classify_log_line,
     compose_command,
     compose_service_names,
     console,
     ensure_docker_and_compose_file,
     is_docker_available,
+    is_inside_admin_container,
     print_log_line,
     run_command,
     stream_command,
 )
 from clawmachine_manage.mosquitto import BROKER_CONTAINER_NAME, ensure_mosquitto_password_file
 
-# captive-dns bleibt beim Stoppen immer an (DNS für den Hotspot).
-ALWAYS_RUNNING_SERVICE = "captive-dns"
+# Bleiben beim Stoppen an: captive-dns (DNS für den Hotspot) und die Admin-Web-UI,
+# über die man alles andere wieder starten kann.
+ALWAYS_RUNNING_SERVICES = ("captive-dns", ADMIN_SERVICE)
 SERVER_SERVICE = "server"
+# Image des Admin-Containers (image: in docker-compose.yml), dient auch als
+# Hilfscontainer, der den Admin-Container von außen neu erstellt.
+ADMIN_IMAGE = "clawmachine-admin"
+ADMIN_UPDATER_CONTAINER_NAME = "clawmachine-admin-updater"
 
 _TILE_HISTORY = 200
 _TILE_COLUMNS = 2
@@ -81,18 +91,27 @@ def _show_state() -> None:
 
 # ─── Bauen + Starten ──────────────────────────────────────────────────────────
 
+def _services_to_build_and_start() -> list[str]:
+    """Alle Services — im Admin-Container ohne ihn selbst: `up` würde ihn bei
+    geänderter Konfiguration neu erstellen und damit den laufenden Befehl beenden."""
+    if not is_inside_admin_container():
+        return []  # leer = alle
+    return [name for name in compose_service_names() if name != ADMIN_SERVICE]
+
+
 def _build_and_start_services() -> bool:
+    service_names = _services_to_build_and_start()
     # Gebaut wird immer: sind Base-Images und Layer lokal vorhanden, klappt das auch
     # ohne Internet. Scheitert der Build (z.B. offline bei geändertem Code), werden die
     # zuletzt gebauten Images weiterverwendet.
     should_use_existing_images = False
-    if not stream_command(compose_command("build"), "Images bauen"):
+    if not stream_command(compose_command("build", *service_names), "Images bauen"):
         console.print("  [yellow]⚠ Build fehlgeschlagen (offline?) – es werden die zuletzt "
                       "gebauten Images verwendet[/]")
         should_use_existing_images = True
 
     # --no-build: fehlendes Image ist dann ein Fehler, kein Neubau
-    up_command = compose_command("up", "-d")
+    up_command = compose_command("up", "-d", *service_names)
     if should_use_existing_images:
         up_command.append("--no-build")
     return stream_command(up_command, "Services starten")
@@ -128,7 +147,7 @@ def _follow_logs_until_interrupted(service_name: str, tail_lines: int = 50) -> N
             process.kill()
 
 
-def start() -> int:
+def start(should_follow_logs: bool = True) -> int:
     """Baut und startet alle Services, zeigt danach die Server-Logs."""
     console.print()
     console.print(Panel(
@@ -153,6 +172,11 @@ def start() -> int:
         icon = "[green]●[/]" if service["status"].lower().startswith("up") else "[yellow]○[/]"
         console.print(f"  {icon} [bold]{service['name']}[/]  [dim]{service['ports']}[/dim]")
 
+    if not should_follow_logs:
+        console.print()
+        console.print(Panel("[green]✓ Alle Services gestartet[/]", border_style="green"))
+        return 0
+
     console.print()
     console.print(Rule("[bold]3 · Python-Server (Container-Logs)[/]", style="blue"))
     console.print("  [dim](Strg+C beendet nur die Log-Anzeige – Container laufen weiter,"
@@ -172,11 +196,12 @@ def start() -> int:
 # ─── Stoppen ──────────────────────────────────────────────────────────────────
 
 def stop() -> int:
-    """Stoppt alle Services außer captive-dns."""
+    """Stoppt alle Services außer captive-dns und der Admin-Web-UI."""
     console.print()
     console.print(Panel(
         "[bold cyan]Clawmachine[/] – Projekt stoppen\n"
-        "[dim]Stoppt alle Docker-Services (MQTT-Broker, Frontend, Server); captive-dns bleibt an.[/dim]",
+        "[dim]Stoppt alle Docker-Services (MQTT-Broker, Frontend, Server); captive-dns und "
+        "die Admin-Web-UI bleiben an.[/dim]",
         title="[bold]Stop[/]",
         border_style="cyan",
     ))
@@ -185,15 +210,93 @@ def stop() -> int:
 
     console.print()
     console.print(Rule("[bold]Docker Services stoppen[/]", style="blue"))
-    services_to_stop = [name for name in compose_service_names() if name != ALWAYS_RUNNING_SERVICE]
+    services_to_stop = [name for name in compose_service_names() if name not in ALWAYS_RUNNING_SERVICES]
     if not stream_command(
         compose_command("rm", "--stop", "--force", *services_to_stop),
-        "Services stoppen (captive-dns bleibt an)",
+        "Services stoppen (captive-dns und Admin-Web-UI bleiben an)",
     ):
         return 1
 
     console.print()
     console.print(Panel("[green]✓ Clawmachine gestoppt[/]", border_style="green"))
+    return 0
+
+
+# ─── Aktualisieren ────────────────────────────────────────────────────────────
+
+def _recreate_admin_service() -> bool:
+    """Baut und startet den Admin-Container neu.
+
+    Im Admin-Container selbst geht das nicht direkt: docker compose würde den eigenen
+    Container stoppen und damit sich selbst mitten im Neuerstellen beenden. Dann
+    übernimmt ein kurzlebiger Hilfscontainer (gleiches Image), der unabhängig weiterläuft.
+    """
+    if not is_inside_admin_container():
+        return stream_command(
+            compose_command("up", "-d", "--build", "--no-deps", ADMIN_SERVICE),
+            "Admin-Web-UI neu bauen und starten",
+        )
+
+    run_command(["docker", "rm", "--force", ADMIN_UPDATER_CONTAINER_NAME])
+    updater_command = [
+        "docker", "run", "--detach", "--rm",
+        "--name", ADMIN_UPDATER_CONTAINER_NAME,
+        "--volume", "/var/run/docker.sock:/var/run/docker.sock",
+        "--volume", f"{REPOSITORY_ROOT}:{REPOSITORY_ROOT}",
+        "--workdir", str(REPOSITORY_ROOT),
+        # Als root: braucht nur den Docker-Socket, schreibt nichts ins Repo.
+        "--user", "root",
+        "--env", "CLAWMACHINE_INSIDE_ADMIN_CONTAINER=0",
+        ADMIN_IMAGE,
+        # Kurz warten, damit die Web-UI das Ende des laufenden Befehls noch anzeigen kann.
+        "sh", "-c",
+        f"sleep 3 && docker compose --env-file {shlex.quote(str(COMPOSE_ENVIRONMENT_FILE_PATH))} "
+        f"{shlex.join(compose_command()[2:])} up -d --build --no-deps {ADMIN_SERVICE}",
+    ]
+    if not stream_command(updater_command, "Hilfscontainer zum Neustart der Admin-Web-UI starten"):
+        return False
+    console.print("  [cyan]Die Admin-Web-UI wird in wenigen Sekunden neu gebaut und gestartet "
+                  "und ist währenddessen kurz nicht erreichbar.[/]")
+    return True
+
+
+def update() -> int:
+    """git pull, danach alle Services neu bauen und starten, zuletzt die Admin-Web-UI."""
+    console.print()
+    console.print(Panel(
+        "[bold cyan]Clawmachine[/] – Projekt aktualisieren\n"
+        "[dim]git pull (nur Fast-Forward), danach alle Docker-Services neu bauen und starten.[/dim]",
+        title="[bold]Update[/]",
+        border_style="cyan",
+    ))
+    if not _prepare_start():
+        return 1
+
+    console.print()
+    console.print(Rule("[bold]1 · Code holen (git pull)[/]", style="blue"))
+    git_status = run_command(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPOSITORY_ROOT)
+    if git_status.stdout.strip():
+        console.print("  [yellow]⚠ Lokale, nicht committete Änderungen im Repo — git pull übernimmt "
+                      "sie, solange sie nicht mit dem Update kollidieren:[/]")
+        for line in git_status.stdout.splitlines():
+            console.print(f"    {line}", highlight=False)
+    if not stream_command(["git", "pull", "--ff-only"], "git pull --ff-only", cwd=REPOSITORY_ROOT):
+        console.print("  [red]✗ git pull fehlgeschlagen — Services bleiben unverändert.[/]")
+        return 1
+
+    console.print()
+    console.print(Rule("[bold]2 · Docker Services (Build + Start)[/]", style="blue"))
+    if not _build_and_start_services():
+        console.print("[red]✗ Docker Services konnten nicht gestartet werden.[/]")
+        return 1
+
+    console.print()
+    console.print(Rule("[bold]3 · Admin-Web-UI[/]", style="blue"))
+    if not _recreate_admin_service():
+        return 1
+
+    console.print()
+    console.print(Panel("[green]✓ Projekt aktualisiert[/]", border_style="green"))
     return 0
 
 

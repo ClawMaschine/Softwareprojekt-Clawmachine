@@ -33,17 +33,26 @@ AssumeYesOption = Annotated[
 # ─── Docker-Services ──────────────────────────────────────────────────────────
 
 @app.command()
-def start() -> None:
+def start(
+    no_follow: Annotated[bool, typer.Option("--no-follow", help="Nach dem Start keine Server-Logs anzeigen.")] = False,
+) -> None:
     """Alle Docker-Services bauen + starten, danach Server-Logs live (Strg+C: Container laufen weiter)."""
     from clawmachine_manage import docker_services
-    raise typer.Exit(docker_services.start())
+    raise typer.Exit(docker_services.start(should_follow_logs=not no_follow))
 
 
 @app.command()
 def stop() -> None:
-    """Alle Docker-Services stoppen (captive-dns bleibt für den Hotspot an)."""
+    """Alle Docker-Services stoppen (captive-dns und die Admin-Web-UI bleiben an)."""
     from clawmachine_manage import docker_services
     raise typer.Exit(docker_services.stop())
+
+
+@app.command()
+def update() -> None:
+    """git pull, danach alle Docker-Services neu bauen und starten (auch die Admin-Web-UI)."""
+    from clawmachine_manage import docker_services
+    raise typer.Exit(docker_services.update())
 
 
 @app.command()

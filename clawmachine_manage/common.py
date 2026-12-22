@@ -21,10 +21,57 @@ COMPOSE_FILE_PATH = REPOSITORY_ROOT / "docker" / "docker-compose.yml"
 # Lokaler, nicht eingecheckter Override (siehe docker/docker-compose.override.yml).
 # Mit explizitem -f wird er von docker compose NICHT automatisch geladen.
 COMPOSE_OVERRIDE_FILE_PATH = COMPOSE_FILE_PATH.with_name("docker-compose.override.yml")
+# Variablen für docker-compose.yml (Repo-Pfad, UID/GID, ...). docker compose lädt
+# eine .env im Verzeichnis der Compose-Datei automatisch. Wird von manage erzeugt,
+# nicht eingecheckt (hängt vom Rechner ab).
+COMPOSE_ENVIRONMENT_FILE_PATH = COMPOSE_FILE_PATH.with_name(".env")
+
+ADMIN_SERVICE = "admin"
+# Wird im Admin-Container gesetzt (siehe docker-compose.yml). Dort darf manage den
+# eigenen Container nicht neu erstellen, sonst bricht es sich selbst mitten im Befehl ab.
+INSIDE_ADMIN_CONTAINER_VARIABLE = "CLAWMACHINE_INSIDE_ADMIN_CONTAINER"
+
+
+def is_inside_admin_container() -> bool:
+    return os.environ.get(INSIDE_ADMIN_CONTAINER_VARIABLE) == "1"
+
+
+def _repository_owner() -> pwd.struct_passwd:
+    """Besitzer des Repos — unter ihm läuft der Admin-Container, damit git pull und
+    Firmware-Builds keine root-eigenen Dateien im Repo hinterlassen."""
+    return pwd.getpwuid(REPOSITORY_ROOT.stat().st_uid)
+
+
+def write_compose_environment_file() -> None:
+    """Schreibt docker/.env mit den rechnerabhängigen Werten für docker-compose.yml.
+
+    Nur auf dem Host: im Admin-Container stimmen Home-Verzeichnis und Benutzer
+    nicht, dort wird die vom Host geschriebene Datei weiterverwendet.
+    """
+    if is_inside_admin_container():
+        return
+    owner = _repository_owner()
+    docker_socket_path = Path("/var/run/docker.sock")
+    docker_group_id = docker_socket_path.stat().st_gid if docker_socket_path.exists() else 0
+    content = (
+        "# Von `uv run manage` erzeugt (clawmachine_manage/common.py) — nicht bearbeiten,\n"
+        "# nicht committen. Wird bei jedem manage-Aufruf neu geschrieben.\n"
+        f"CLAWMACHINE_REPOSITORY_PATH={REPOSITORY_ROOT}\n"
+        f"CLAWMACHINE_UID={owner.pw_uid}\n"
+        f"CLAWMACHINE_GID={owner.pw_gid}\n"
+        f"CLAWMACHINE_DOCKER_GID={docker_group_id}\n"
+        f"CLAWMACHINE_SSH_DIRECTORY={Path(owner.pw_dir) / '.ssh'}\n"
+    )
+    if COMPOSE_ENVIRONMENT_FILE_PATH.exists() and COMPOSE_ENVIRONMENT_FILE_PATH.read_text() == content:
+        return
+    COMPOSE_ENVIRONMENT_FILE_PATH.write_text(content)
+    if os.geteuid() == 0:
+        os.chown(COMPOSE_ENVIRONMENT_FILE_PATH, owner.pw_uid, owner.pw_gid)
 
 
 def compose_command(*arguments: str) -> list[str]:
     """`docker compose -f ... [-f override] <arguments>` als Befehlsliste."""
+    write_compose_environment_file()
     file_arguments = ["-f", str(COMPOSE_FILE_PATH)]
     if COMPOSE_OVERRIDE_FILE_PATH.exists():
         file_arguments += ["-f", str(COMPOSE_OVERRIDE_FILE_PATH)]
