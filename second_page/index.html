@@ -78,6 +78,20 @@
 
     /* Testmenü: 3x schnell oben links antippen (siehe Skript). Für Browser wie
        den der Switch, in denen man die Adresse nicht selbst eintippen kann. */
+    /* Unsichtbare Tippfläche für das Testmenü. Eigenes Element mit eigenen
+       Handlern, weil WebKit-Browser (Switch, iOS) Tipps auf ein bloßes <img>
+       oft nicht als click bis zum document melden. */
+    .test-menu-corner {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 120px;
+      height: 120px;
+      cursor: pointer;
+      z-index: 5;
+      -webkit-tap-highlight-color: transparent;
+    }
+
     .test-menu {
       position: fixed;
       top: 0;
@@ -523,8 +537,8 @@
       // Testvarianten als Links (setzen die Adress-Parameter von oben). Nötig,
       // weil man im Captive-Portal-Browser der Switch keine Adresse eintippen kann.
 
-      var TEST_MENU_CORNER_PIXELS = 120;
       var TEST_MENU_TAP_COUNT = 3;
+      var TOUCH_MOUSE_DEDUPLICATION_MILLISECONDS = 800;
       var TEST_MENU_TAP_WINDOW_MILLISECONDS = 1500;
       var testVariants = [
         ["Normal (ohne Messwerte)", ""],
@@ -572,12 +586,10 @@
         document.body.appendChild(testMenu);
       }
 
-      document.addEventListener("click", function (event) {
+      var lastTouchTime = 0;
+
+      function countCornerTap() {
         if (testMenu && testMenu.style.display !== "none") return;
-        if (event.clientX > TEST_MENU_CORNER_PIXELS || event.clientY > TEST_MENU_CORNER_PIXELS) {
-          cornerTapTimes = [];
-          return;
-        }
         var time = now();
         cornerTapTimes.push(time);
         while (cornerTapTimes.length && time - cornerTapTimes[0] > TEST_MENU_TAP_WINDOW_MILLISECONDS) cornerTapTimes.shift();
@@ -585,7 +597,21 @@
           cornerTapTimes = [];
           openTestMenu();
         }
+      }
+
+      // touchstart/mousedown statt click: kommen sofort und zuverlässig an. Nach
+      // einem Touch schicken Browser zusätzlich Maus-Ereignisse — die nicht doppelt zählen.
+      var testMenuCorner = document.createElement("div");
+      testMenuCorner.className = "test-menu-corner";
+      testMenuCorner.addEventListener("touchstart", function () {
+        lastTouchTime = now();
+        countCornerTap();
       });
+      testMenuCorner.addEventListener("mousedown", function () {
+        if (now() - lastTouchTime < TOUCH_MOUSE_DEDUPLICATION_MILLISECONDS) return;
+        countCornerTap();
+      });
+      document.body.appendChild(testMenuCorner);
 
       cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);
       startStatisticsDisplay();
