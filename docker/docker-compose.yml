@@ -74,10 +74,10 @@ services:
     volumes:
       # Firmware-Binaries fuer OTA (Endpunkt /firmware/..., siehe webserver.py)
       - ../firmware_updates:/app/firmware_updates:ro
-    devices:
-      # USB-Webcam am Host — Index prüfen (z.B. `v4l2-ctl --list-devices`),
-      # falls die Kamera nicht an /dev/video0 hängt
-      - "/dev/video0:/dev/video0"
+    # devices:
+    #   # USB-Webcam am Host — Index prüfen (z.B. `v4l2-ctl --list-devices`),
+    #   # falls die Kamera nicht an /dev/video0 hängt
+    #   - "/dev/video0:/dev/video0"
     # Admin-Web-UI: Services starten/stoppen, Logs, Projekt aktualisieren, OTA.
     # Erreichbar unter http://<server>:8090/ (Passwort: [admin] in config.local.ini).
     # Die ${CLAWMACHINE_*}-Werte schreibt `uv run manage` nach docker/.env —
