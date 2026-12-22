@@ -17,6 +17,22 @@
     </div>
   </header>
 
+  <!-- Seitenwechsel. routerLinkActive markiert den aktiven Eintrag; das
+       exact-Flag ist noetig, damit "/" nicht bei jeder Unterseite mitleuchtet. -->
+  <nav class="nav">
+    <a
+      class="nav-link"
+      routerLink="/"
+      routerLinkActive="nav-link-active"
+      [routerLinkActiveOptions]="{ exact: true }"
+    >Steuerung</a>
+    <a
+      class="nav-link"
+      routerLink="/controller"
+      routerLinkActive="nav-link-active"
+    >Controller einrichten</a>
+  </nav>
+
   <!-- Verbindungsfehler -->
   @if (connectionStatus === 'error') {
     <div class="error-banner">
@@ -46,266 +62,6 @@
     }
   </div>
 
-  <!-- Steuerung -->
-  <section class="section">
-    <h2 class="section-title">Steuerung <span class="topic-badge">clawmachine/web_interface/command</span></h2>
-    <div class="control-panel">
-      <app-endstop-icon [state]="endstopState" />
-      <div class="dpad">
-        <button
-          class="dpad-btn dpad-up"
-          [disabled]="connectionStatus !== 'connected'"
-          (pointerdown)="startMoveY('up')"
-          (pointerup)="stopMoveY()"
-          (pointerleave)="stopMoveY()"
-        >▲</button>
-        <button
-          class="dpad-btn dpad-left"
-          [disabled]="connectionStatus !== 'connected'"
-          (pointerdown)="startMoveX('left')"
-          (pointerup)="stopMoveX()"
-          (pointerleave)="stopMoveX()"
-        >◀</button>
-        <button
-          class="dpad-btn dpad-right"
-          [disabled]="connectionStatus !== 'connected'"
-          (pointerdown)="startMoveX('right')"
-          (pointerup)="stopMoveX()"
-          (pointerleave)="stopMoveX()"
-        >▶</button>
-        <button
-          class="dpad-btn dpad-down"
-          [disabled]="connectionStatus !== 'connected'"
-          (pointerdown)="startMoveY('down')"
-          (pointerup)="stopMoveY()"
-          (pointerleave)="stopMoveY()"
-        >▼</button>
-      </div>
-      <div class="claw-controls">
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="startHoming()"
-        >Homing starten</button>
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendClaw('open')"
-        >Klaue öffnen</button>
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendClaw('close')"
-        >Klaue schließen</button>
-      </div>
-      <div class="position-controls">
-        @for (axis of positionAxes; track axis) {
-          <div class="accel-controls">
-            <span class="accel-label">
-              {{ axis }}: {{ positionState?.position?.[axis] ?? '–' }} Schritte
-              @if (positionState && !positionState.isReferenced[axis]) { (nicht referenziert) }
-              @if (positionState?.gotoTargets?.[axis] !== null && positionState?.gotoTargets?.[axis] !== undefined) {
-                → {{ positionState?.gotoTargets?.[axis] }}
-              }
-            </span>
-            <input
-              class="accel-input"
-              type="number"
-              min="0"
-              step="1"
-              placeholder="Ziel"
-              [attr.max]="positionState?.travelSteps?.[axis] || null"
-              [(ngModel)]="gotoTargetInputs[axis]"
-              [disabled]="connectionStatus !== 'connected'"
-            />
-          </div>
-        }
-        <div class="claw-controls">
-          <button
-            class="btn btn-claw"
-            [disabled]="connectionStatus !== 'connected'"
-            (click)="sendGoto()"
-          >Zu Position fahren</button>
-          <button
-            class="btn btn-claw"
-            [disabled]="connectionStatus !== 'connected'"
-            (click)="gotoStart()"
-          >Zu Startposition fahren</button>
-          <button
-            class="btn btn-claw"
-            [disabled]="connectionStatus !== 'connected'"
-            (click)="cancelGoto()"
-          >Abbrechen</button>
-        </div>
-      </div>
-      <div class="accel-controls">
-        <label class="accel-label" for="claw-angle-slider">Klaue Position</label>
-        <input
-          id="claw-angle-slider"
-          class="claw-slider"
-          type="range"
-          [min]="clawMinAngleDegrees"
-          [max]="clawMaxAngleDegrees"
-          step="1"
-          [(ngModel)]="clawAngleDegrees"
-          [disabled]="connectionStatus !== 'connected'"
-          (input)="onClawAngleInput()"
-          (change)="sendClawAngle()"
-        />
-        <span class="accel-label">{{ clawAngleDegrees }}°</span>
-      </div>
-      <div class="accel-controls">
-        <label class="accel-label" for="xy-speed-input">Geschwindigkeit X/Y (%)</label>
-        <input
-          id="xy-speed-input"
-          class="accel-input"
-          type="number"
-          min="0"
-          max="100"
-          step="1"
-          [(ngModel)]="xySpeedPercent"
-          [disabled]="connectionStatus !== 'connected'"
-        />
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendXySpeed()"
-        >Setzen</button>
-      </div>
-      <div class="accel-controls">
-        <label class="accel-label" for="z-speed-input">Geschwindigkeit Z (%)</label>
-        <input
-          id="z-speed-input"
-          class="accel-input"
-          type="number"
-          min="0"
-          max="100"
-          step="1"
-          [(ngModel)]="zSpeedPercent"
-          [disabled]="connectionStatus !== 'connected'"
-        />
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendZSpeed()"
-        >Setzen</button>
-      </div>
-      <div class="accel-controls">
-        <label class="accel-label" for="xy-accel-input">Beschleunigung X/Y (%/s)</label>
-        <input
-          id="xy-accel-input"
-          class="accel-input"
-          type="number"
-          min="0"
-          step="1"
-          [(ngModel)]="xyAccelerationPercentPerSecond"
-          [disabled]="connectionStatus !== 'connected'"
-        />
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendXyAcceleration()"
-        >Setzen</button>
-      </div>
-      <div class="accel-controls">
-        <label class="accel-label" for="z-accel-input">Beschleunigung Z (%/s)</label>
-        <input
-          id="z-accel-input"
-          class="accel-input"
-          type="number"
-          min="0"
-          step="1"
-          [(ngModel)]="zAccelerationPercentPerSecond"
-          [disabled]="connectionStatus !== 'connected'"
-        />
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendZAcceleration()"
-        >Setzen</button>
-      </div>
-      <div class="accel-controls">
-        <label class="accel-label" for="claw-speed-input">Klaue Geschwindigkeit (°/s)</label>
-        <input
-          id="claw-speed-input"
-          class="accel-input"
-          type="number"
-          min="1"
-          max="180"
-          step="1"
-          [(ngModel)]="clawSpeedDegreesPerSecond"
-          [disabled]="connectionStatus !== 'connected'"
-        />
-        <button
-          class="btn btn-claw"
-          [disabled]="connectionStatus !== 'connected'"
-          (click)="sendClawSpeed()"
-        >Setzen</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- Switch-2-Controller einrichten. Laeuft nicht ueber den Python-Server,
-       sondern direkt gegen den Scanner-ESP32 (Topics
-       clawmachine/claw_switch2_scanner/pairing/...). -->
-  <section class="section">
-    <h2 class="section-title">
-      Controller einrichten
-      <span class="topic-badge">clawmachine/claw_switch2_scanner/pairing</span>
-    </h2>
-    <app-controller-pairing [state]="pairingState" [hasState]="hasPairingState" />
-  </section>
-
-  <!-- Eingabequellen -->
-  <section class="section">
-    <h2 class="section-title">Eingabequellen <span class="topic-badge">clawmachine/web_interface/input_sources</span></h2>
-    <div class="input-sources-panel">
-      <app-input-source-toggle
-        [sources]="inputSources"
-        [disabled]="connectionStatus !== 'connected'"
-        (toggle)="onToggleInputSource($event)"
-      />
-    </div>
-  </section>
-
-  <!-- Device Cards -->
-  <section class="section">
-    <h2 class="section-title">Geräte</h2>
-    <div class="device-grid">
-      @for (device of devices; track device.id) {
-        <app-device-card [device]="device" />
-      }
-    </div>
-  </section>
-
-  <!-- Logs: ein Panel pro Gerät, das der Server gerade kennt (devices) —
-       kein festes Set an Log-Kategorien, sondern dynamisch je Gerät. -->
-  <section class="section">
-    <h2 class="section-title">Geräte-Aktivität</h2>
-    @if (devices.length === 0) {
-      <p class="log-empty">Noch keine Geräte bekannt</p>
-    } @else {
-      <div class="logs-grid">
-        @for (device of devices; track device.id) {
-          <div class="log-panel-block">
-            <h3 class="log-panel-title">{{ device.label }}</h3>
-            <div class="log-panel">
-              @if (!deviceLogs[device.id] || deviceLogs[device.id].length === 0) {
-                <p class="log-empty">Keine Nachrichten empfangen</p>
-              } @else {
-                @for (entry of deviceLogs[device.id]; track entry.timestamp.getTime()) {
-                  <div class="log-row">
-                    <span class="log-time">{{ timeLabel(entry.timestamp) }}</span>
-                    <span class="log-source">{{ logSubTopic(entry.topic, device.id) }}</span>
-                    <span class="log-payload">{{ entry.payload }}</span>
-                  </div>
-                }
-              }
-            </div>
-          </div>
-        }
-      </div>
-    }
-  </section>
+  <router-outlet />
 
 </div>
