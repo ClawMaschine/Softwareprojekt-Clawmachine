@@ -31,6 +31,9 @@ FRONTEND_ENVIRONMENT_PATH = REPOSITORY_ROOT / "frontend" / "src" / "environments
 SECOND_PAGE_INDEX_PATH = REPOSITORY_ROOT / "second_page" / "index.html"
 SECOND_PAGE_CAMERA_FRAME_PATH = REPOSITORY_ROOT / "second_page" / "camera-frame.html"
 SERVER_SNAPSHOT_PATH = "/camera/snapshot"
+SERVER_STREAM_PATH = "/camera/stream"
+# Port des MJPEG-Streams der ESP32-CAM (CLAW_CAMERA_HTTP_PORT in src_claw_camera/main.cpp)
+ESP32_CAMERA_STREAM_PORT = 81
 
 
 def load_config() -> ConfigParser:
@@ -174,15 +177,19 @@ def generate_second_page() -> int:
             sys.exit("[camera] player_page_source = esp32 braucht esp32_static_ip — "
                      "sonst kennt die Spielerseite die Adresse der Kamera nicht.")
         snapshot_url = f"http://{camera_static_ip}/capture"
+        stream_url = f"http://{camera_static_ip}:{ESP32_CAMERA_STREAM_PORT}/stream"
         frame_rate = config.getfloat("camera", "player_page_frame_rate", fallback=4.0)
     else:
         snapshot_url = SERVER_SNAPSHOT_PATH
+        stream_url = SERVER_STREAM_PATH
         frame_rate = config.getfloat("camera", "frame_rate", fallback=15.0)
     milliseconds_between_frames = max(50, round(1000 / frame_rate))
     refresh_seconds = f"{milliseconds_between_frames / 1000:g}"
 
     # Die Werte stehen in markierten Zeilen, siehe Kommentare in den beiden Dateien.
     index_content = SECOND_PAGE_INDEX_PATH.read_text(encoding="utf-8")
+    index_content = replace_marked_value(
+        index_content, r'(var cameraStreamUrl = ")([^"]*)(";)', stream_url, "index.html")
     index_content = replace_marked_value(
         index_content, r'(var cameraSnapshotUrl = ")([^"]*)(";)', snapshot_url, "index.html")
     index_content = replace_marked_value(
@@ -198,8 +205,9 @@ def generate_second_page() -> int:
     SECOND_PAGE_CAMERA_FRAME_PATH.write_text(frame_content, encoding="utf-8")
 
     print("second_page aktualisiert:")
-    print(f"  Kamerabild  = {snapshot_url}")
-    print(f"  Abstand     = {milliseconds_between_frames} ms pro Bild und Zuschauer")
+    print(f"  Livestream  = {stream_url}")
+    print(f"  Einzelbild  = {snapshot_url} (Rückfall und Seite ohne JavaScript)")
+    print(f"  Abstand     = {milliseconds_between_frames} ms pro Einzelbild und Zuschauer")
     return 0
 
 

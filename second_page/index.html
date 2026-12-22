@@ -25,9 +25,8 @@
     /* camera-frame.html refresht sich per <meta http-equiv="refresh"> selbst
        neu und holt dabei ein frisches Einzelbild — direkt von der ESP32-CAM
        oder vom Python-Server, siehe [camera] player_page_source — ein
-       "Diashow"-Livebild ganz ohne JavaScript. Kein direkter MJPEG-<img>
-       mehr: multipart/x-mixed-replace wird von manchen Captive-Portal-
-       Browsern (z.B. Switch 2) gar nicht dargestellt. */
+       "Diashow"-Livebild ganz ohne JavaScript. Mit JavaScript läuft der
+       MJPEG-Stream; Rückfall auf Einzelbilder siehe Skript unten. */
     .camera-frame,
     .camera-image {
       display: block;
@@ -49,8 +48,11 @@
        kompletten Neuladens aber nur wenige Bilder pro Sekunde. -->
   <iframe class="camera-frame" id="camera-frame" src="/camera-frame.html" title="Live-Kamerabild der Klaue"></iframe>
 
-  <!-- Mit JavaScript: iframe durch ein <img> ersetzen, das direkt nach jedem
-       geladenen Bild das nächste anfordert, ohne die Seite neu aufzubauen.
+  <!-- Mit JavaScript: iframe durch ein <img> mit dem MJPEG-Livestream ersetzen.
+       Kommt nach STREAM_START_TIMEOUT kein Bild an, wird auf Einzelbilder
+       umgeschaltet: manche Captive-Portal-Browser (z.B. Switch 2) stellen
+       multipart/x-mixed-replace nicht dar, und die ESP32-CAM bedient den Stream
+       nur für einen Zuschauer — weitere bekommen so wenigstens Einzelbilder.
        Bewusst ES5 (var, function) für alte WebKit-Browser. -->
   <script>
     (function () {
@@ -61,13 +63,43 @@
       cameraImage.className = "camera-image";
       cameraImage.alt = "Live-Kamerabild der Klaue";
 
-      // Beide Werte erzeugt `uv run manage generate second-page` aus [camera] in
-      // config.ini (läuft auch beim Docker-Build) — nicht von Hand ändern.
-      // Kommt das Bild direkt von der ESP32-CAM, fragt jeder Zuschauer sie selbst
-      // an; der Abstand hält die Last auf der ESP klein.
+      // Diese drei Werte erzeugt `uv run manage generate second-page` aus [camera]
+      // in config.ini (läuft auch beim Docker-Build) — nicht von Hand ändern.
+      var cameraStreamUrl = "http://192.168.0.50:81/stream";
       var cameraSnapshotUrl = "http://192.168.0.50/capture";
       var minimumMillisecondsBetweenRequests = 250;
+
+      var STREAM_START_TIMEOUT_MILLISECONDS = 4000;
+      var STREAM_RETRY_DELAY_MILLISECONDS = 2000;
+      var isUsingSnapshots = false;
       var lastRequestTime = 0;
+
+      // ─── Livestream ───────────────────────────────────────────────────────
+
+      function hasStreamDeliveredFrame() {
+        return cameraImage.naturalWidth > 0;
+      }
+
+      function startStream() {
+        // Wechselnder Query-Parameter: frische Verbindung statt Browser-Cache
+        cameraImage.src = cameraStreamUrl + "?session=" + new Date().getTime();
+        setTimeout(function () {
+          if (!isUsingSnapshots && !hasStreamDeliveredFrame()) {
+            switchToSnapshots();
+          }
+        }, STREAM_START_TIMEOUT_MILLISECONDS);
+      }
+
+      function handleStreamError() {
+        if (isUsingSnapshots) return;
+        // Stream lief schon (ESP neu gestartet, WLAN kurz weg): neu verbinden.
+        // Lief er nie, übernimmt der Timeout aus startStream().
+        if (hasStreamDeliveredFrame()) {
+          setTimeout(startStream, STREAM_RETRY_DELAY_MILLISECONDS);
+        }
+      }
+
+      // ─── Rückfall: Einzelbilder ───────────────────────────────────────────
 
       function scheduleNextSnapshot() {
         var elapsedMilliseconds = new Date().getTime() - lastRequestTime;
@@ -78,17 +110,21 @@
       function requestNextSnapshot() {
         lastRequestTime = new Date().getTime();
         requestCounter += 1;
-        // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
         cameraImage.src = cameraSnapshotUrl + "?frame=" + requestCounter;
       }
 
-      cameraImage.onload = scheduleNextSnapshot;
-      cameraImage.onerror = function () {
-        setTimeout(requestNextSnapshot, 500);
-      };
+      function switchToSnapshots() {
+        isUsingSnapshots = true;
+        cameraImage.onload = scheduleNextSnapshot;
+        cameraImage.onerror = function () {
+          setTimeout(requestNextSnapshot, 500);
+        };
+        requestNextSnapshot();
+      }
 
+      cameraImage.onerror = handleStreamError;
       cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);
-      requestNextSnapshot();
+      startStream();
     })();
   </script>
 </body>
