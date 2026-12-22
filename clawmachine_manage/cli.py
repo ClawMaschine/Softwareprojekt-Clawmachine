@@ -22,8 +22,13 @@ app = typer.Typer(
 )
 setup_app = typer.Typer(help="Einmalige Einrichtung (Entwicklungsrechner, Server, Hotspot).", no_args_is_help=True)
 generate_app = typer.Typer(help="Konfigurationsdateien aus config.ini erzeugen.", no_args_is_help=True)
+camera_emulator_app = typer.Typer(
+    help="Webcam des eigenen Rechners als Kamera der Maschine (Docker, ersetzt die ESP32-CAM).",
+    no_args_is_help=True,
+)
 app.add_typer(setup_app, name="setup")
 app.add_typer(generate_app, name="generate")
+app.add_typer(camera_emulator_app, name="camera-emulator")
 
 AssumeYesOption = Annotated[
     bool, typer.Option("--yes", "-y", help="Alle Rückfragen mit dem Standardwert beantworten.")
@@ -85,13 +90,16 @@ def broker_password(
 class EmulatorKind(str, Enum):
     emulated = "emulated"
     steering = "steering"
+    camera = "camera"
 
 
 @app.command()
 def emulate(
     kind: Annotated[
         EmulatorKind,
-        typer.Argument(help="emulated = nur Uptime, steering = Tastatursteuerung X/Y/Z + Klaue."),
+        typer.Argument(help="emulated = nur Uptime, steering = Tastatursteuerung X/Y/Z + Klaue, "
+                            "camera = Webcam statt ESP32-CAM (ohne Docker, braucht root; "
+                            "sonst `manage camera-emulator start`)."),
     ] = EmulatorKind.emulated,
 ) -> None:
     """Simulierten ESP32 starten, der sich am Broker meldet."""
@@ -117,6 +125,39 @@ def ota(
         environment, device=device, download_host=download_host, download_port=download_port,
         timeout=timeout, no_build=no_build, host_pio=host_pio,
     ))
+
+
+# ─── Kamera-Emulator ──────────────────────────────────────────────────────────
+
+@camera_emulator_app.command("start")
+def camera_emulator_start(
+    video_device: Annotated[str, typer.Option(help="Webcam des Rechners.")] = "/dev/video0",
+    follow: Annotated[bool, typer.Option("--follow/--no-follow", help="Danach Logs live zeigen.")] = True,
+) -> None:
+    """Container bauen und starten. Läuft dauerhaft, aktiv nur im WLAN der Maschine."""
+    from clawmachine_manage import camera_emulator
+    raise typer.Exit(camera_emulator.start(video_device, follow))
+
+
+@camera_emulator_app.command("stop")
+def camera_emulator_stop() -> None:
+    """Container stoppen und entfernen (nimmt die Kamera-IP vom Interface)."""
+    from clawmachine_manage import camera_emulator
+    raise typer.Exit(camera_emulator.stop())
+
+
+@camera_emulator_app.command("logs")
+def camera_emulator_logs() -> None:
+    """Logs des Kamera-Emulators live verfolgen."""
+    from clawmachine_manage import camera_emulator
+    raise typer.Exit(camera_emulator.follow_logs())
+
+
+@camera_emulator_app.command("status")
+def camera_emulator_status() -> None:
+    """Zeigt, ob der Container läuft."""
+    from clawmachine_manage import camera_emulator
+    raise typer.Exit(camera_emulator.status())
 
 
 # ─── generate ─────────────────────────────────────────────────────────────────

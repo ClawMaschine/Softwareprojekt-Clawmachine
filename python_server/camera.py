@@ -95,8 +95,11 @@ class UsbCamera(LatestJpegFrameSource):
         self.video_capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.frame_width)
         self.video_capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.frame_height)
         self.video_capture.set(cv2.CAP_PROP_FPS, self.frame_rate)
-        # Treiberpuffer so klein wie möglich halten (nicht jedes Backend unterstützt das)
-        self.video_capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        # Treiberpuffer klein halten (nicht jedes Backend unterstützt das). Nicht 1: mit
+        # nur einem Puffer kann die Kamera nicht aufnehmen, während der Lese-Thread ihn
+        # gerade ausliest, und verliert Bilder (gemessen 21 statt 30 fps). Mehr Latenz
+        # bringen 2 nicht, der Lese-Thread holt ohnehin ständig das neueste Bild ab.
+        self.video_capture.set(cv2.CAP_PROP_BUFFERSIZE, 2)
 
         actual_width = int(self.video_capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_height = int(self.video_capture.get(cv2.CAP_PROP_FRAME_HEIGHT))

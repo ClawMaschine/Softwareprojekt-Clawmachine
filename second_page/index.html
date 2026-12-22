@@ -2,25 +2,29 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8">
-  <title>Clawmachine – Zweite Seite</title>
+  <!-- viewport-fit=cover: auch hinter Notch/abgerundete Ecken zeichnen;
+       user-scalable=no: kein versehentliches Zoomen beim Spielen -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <!-- Als Web-App zum Startbildschirm hinzugefügt: ohne Browserleisten starten -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
+  <title>Clawmachine – Kamera</title>
   <style>
-    body {
+    /* Das Kamerabild füllt den ganzen sichtbaren Bereich. object-fit: contain
+       skaliert es so groß wie möglich, ohne etwas abzuschneiden (schwarze Ränder
+       statt fehlender Spielfeldkanten). Bewusst position: fixed mit top/right/
+       bottom/left statt 100vh: 100vh zählt in vielen mobilen Browsern die
+       Browserleisten mit, das Bild ragte dann darunter. */
+    html, body {
       margin: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 1rem;
-      min-height: 100vh;
-      background: #0d1117;
-      color: #e6edf3;
-      font-family: sans-serif;
-      text-align: center;
-      padding: 1rem;
-      box-sizing: border-box;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
     }
-    h1 { font-size: 2.5rem; margin-bottom: 0; }
-    p  { color: #8b949e; margin: 0; }
 
     /* camera-frame.html refresht sich per <meta http-equiv="refresh"> selbst
        neu und holt dabei ein frisches Einzelbild — direkt von der ESP32-CAM
@@ -29,20 +33,39 @@
        MJPEG-Stream; Rückfall auf Einzelbilder siehe Skript unten. */
     .camera-frame,
     .camera-image {
-      display: block;
-      max-width: 100%;
-      width: 640px;
-      aspect-ratio: 4 / 3;
-      border: 1px solid #30363d;
-      border-radius: 8px;
-      background: #161b22;
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      margin: 0;
+      padding: 0;
+      background: #000;
+    }
+
+    .camera-image {
+      object-fit: contain;
+    }
+
+    /* Hinweis nur, solange Vollbild möglich, aber noch nicht aktiv ist (siehe Skript) */
+    .fullscreen-hint {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.6);
+      color: #e6edf3;
+      font: 15px sans-serif;
+      pointer-events: none;
     }
   </style>
 </head>
 <body>
-  <h1>🦾 Zweite Seite</h1>
-  <p>Statisches HTML — JavaScript optional.</p>
-
   <!-- Fallback ohne JavaScript: eigenes, sich selbst refreshendes Dokument —
        dadurch flackert nur das Bild, nicht die ganze Seite. Schafft wegen des
        kompletten Neuladens aber nur wenige Bilder pro Sekunde. -->
@@ -121,6 +144,64 @@
         };
         requestNextSnapshot();
       }
+
+      // ─── Vollbild ─────────────────────────────────────────────────────────
+      // Browser erlauben Vollbild nur nach einer Nutzeraktion (Tippen, Taste),
+      // daher beim ersten Antippen bzw. Tastendruck. Ob ein Browser die Leisten
+      // wirklich ausblendet, entscheidet er selbst: Captive-Portal-Fenster
+      // (z.B. Switch 2) kennen die Fullscreen-API oft gar nicht, ihre eigene
+      // Leiste kann eine Webseite dann nicht verdecken.
+
+      var rootElement = document.documentElement;
+      var fullscreenHint = null;
+
+      function isFullscreenSupported() {
+        return !!(rootElement.requestFullscreen || rootElement.webkitRequestFullscreen ||
+                  rootElement.msRequestFullscreen);
+      }
+
+      function isFullscreenActive() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement ||
+                  document.msFullscreenElement);
+      }
+
+      function requestFullscreen() {
+        if (isFullscreenActive()) return;
+        try {
+          var request = rootElement.requestFullscreen || rootElement.webkitRequestFullscreen ||
+                        rootElement.msRequestFullscreen;
+          var result = request && request.call(rootElement);
+          // Neuere Browser liefern ein Promise; abgelehnt = kein Vollbild, kein Fehler
+          if (result && result["catch"]) result["catch"](function () {});
+        } catch (error) { /* nicht unterstützt */ }
+      }
+
+      function updateFullscreenHint() {
+        if (fullscreenHint) fullscreenHint.style.display = isFullscreenActive() ? "none" : "block";
+      }
+
+      // Ältere mobile Browser blenden ihre Leisten aus, sobald die Seite ein Stück
+      // gescrollt wird: Seite 1 Pixel höher machen und dorthin scrollen.
+      function hideAddressBarByScrolling() {
+        document.body.style.height = (window.innerHeight + 1) + "px";
+        window.scrollTo(0, 1);
+        document.body.style.height = "";
+      }
+
+      if (isFullscreenSupported()) {
+        fullscreenHint = document.createElement("div");
+        fullscreenHint.className = "fullscreen-hint";
+        fullscreenHint.appendChild(document.createTextNode("Antippen für Vollbild"));
+        document.body.appendChild(fullscreenHint);
+        document.addEventListener("fullscreenchange", updateFullscreenHint);
+        document.addEventListener("webkitfullscreenchange", updateFullscreenHint);
+      }
+      document.addEventListener("click", requestFullscreen);
+      document.addEventListener("touchend", requestFullscreen);
+      document.addEventListener("keydown", requestFullscreen);
+      window.addEventListener("load", function () { setTimeout(hideAddressBarByScrolling, 100); });
+      window.addEventListener("orientationchange", function () { setTimeout(hideAddressBarByScrolling, 300); });
+      requestFullscreen();  // klappt nur, wenn der Browser es ohne Nutzeraktion erlaubt
 
       cameraImage.onerror = handleStreamError;
       cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);

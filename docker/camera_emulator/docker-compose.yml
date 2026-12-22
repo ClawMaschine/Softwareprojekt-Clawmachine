@@ -1,0 +1,28 @@
+# Kamera-Emulator für den EIGENEN Rechner (nicht für den Server!):
+#   uv run manage camera-emulator start [--video-device /dev/video2]
+#
+# Eigenes Compose-Projekt, damit `manage start/stop` auf dem Server ihn nie anfasst.
+# Läuft dauerhaft (restart: unless-stopped) und wird nur aktiv, solange der Rechner
+# im WLAN der Maschine ist — siehe python_server/emulated_esp/camera.py.
+name: clawmachine-camera-emulator
+
+services:
+  camera-emulator:
+    build:
+      context: ../.. # Repo-Root
+      dockerfile: docker/camera_emulator/Dockerfile
+    image: clawmachine-camera-emulator
+    container_name: clawmachine-camera-emulator
+    restart: unless-stopped
+    # Host-Netz: der Container muss die Kamera-IP direkt auf das WLAN-Interface des
+    # Rechners legen und unter ihr auf Port 80/81 erreichbar sein.
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    devices:
+      # Webcam des Rechners, im Container immer /dev/video0
+      - "${CLAWMACHINE_CAMERA_EMULATOR_VIDEO_DEVICE:-/dev/video0}:/dev/video0"
+    environment:
+      CAMERA_EMULATOR_DEVICE_INDEX: "0"
+    # Beim Stoppen nimmt der Emulator die Kamera-IP wieder vom Interface.
+    stop_grace_period: 10s

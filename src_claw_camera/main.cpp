@@ -83,6 +83,13 @@
 #define CLAW_CAMERA_STREAM_MAXIMUM_OPEN_SOCKETS 2
 #endif
 
+// Takt der Kamera (XCLK). 20 MHz = Standard; weniger Takt = weniger Bilder pro Sekunde
+// vom Sensor, kann aber Störungen des eigenen WLANs verringern (zur Laufzeit per
+// /diagnose änderbar, siehe handleDiagnosisRequest()).
+#ifndef CLAW_CAMERA_XCLK_FREQUENCY_HZ
+#define CLAW_CAMERA_XCLK_FREQUENCY_HZ 20000000
+#endif
+
 // Bild drehen, je nachdem wie die Kamera in der Maschine montiert ist.
 #ifndef CLAW_CAMERA_IS_VERTICALLY_FLIPPED
 #define CLAW_CAMERA_IS_VERTICALLY_FLIPPED 0
@@ -140,6 +147,8 @@ bool wasMqttConnected = false;
 
 // ─── Kamera ──────────────────────────────────────────────────────────────────
 
+int currentXclkFrequencyHz = CLAW_CAMERA_XCLK_FREQUENCY_HZ;
+
 bool initializeCamera()
 {
   camera_config_t cameraConfiguration = {};
@@ -159,7 +168,7 @@ bool initializeCamera()
   cameraConfiguration.pin_vsync = cameraVerticalSyncPin;
   cameraConfiguration.pin_href = cameraHorizontalReferencePin;
   cameraConfiguration.pin_pclk = cameraPixelClockPin;
-  cameraConfiguration.xclk_freq_hz = 20000000;
+  cameraConfiguration.xclk_freq_hz = currentXclkFrequencyHz;
   cameraConfiguration.ledc_timer = LEDC_TIMER_0;
   cameraConfiguration.ledc_channel = LEDC_CHANNEL_0;
   cameraConfiguration.pixel_format = PIXFORMAT_JPEG;
@@ -358,6 +367,87 @@ esp_err_t handleCaptureRequest(httpd_req_t *request)
   return sendResult;
 }
 
+// ─── Diagnose: WLAN-Durchsatz und Funkstörungen eingrenzen ───────────────────
+
+// Reiner WLAN/TCP-Durchsatz ohne Kamera: /speedtest?kb=512 schickt so viele KB
+// Füllbytes. Ist das schnell, /stream aber langsam, bremst die Kamera den Funk.
+esp_err_t handleSpeedTestRequest(httpd_req_t *request)
+{
+  static char fillBuffer[4096];
+  memset(fillBuffer, 'x', sizeof(fillBuffer));
+
+  int kilobyteCount = 512;
+  char query[64];
+  char value[16];
+  if (httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK &&
+      httpd_query_key_value(query, "kb", value, sizeof(value)) == ESP_OK) {
+    kilobyteCount = constrain(atoi(value), 1, 8192);
+  }
+
+  httpd_resp_set_type(request, "application/octet-stream");
+  httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+  const unsigned long startMilliseconds = millis();
+  for (int sentKilobytes = 0; sentKilobytes < kilobyteCount; sentKilobytes += 4) {
+    if (httpd_resp_send_chunk(request, fillBuffer, sizeof(fillBuffer)) != ESP_OK) {
+      return ESP_FAIL;
+    }
+  }
+  const unsigned long elapsedMilliseconds = max(1UL, millis() - startMilliseconds);
+  Serial.printf("[CAMERA] Speedtest: %d KB in %lu ms = %lu KB/s, Signal %d dBm\n",
+                kilobyteCount, elapsedMilliseconds, kilobyteCount * 1000UL / elapsedMilliseconds, WiFi.RSSI());
+  return httpd_resp_send_chunk(request, nullptr, 0);
+}
+
+// Zur Laufzeit umschalten, ohne neu zu flashen (gilt bis zum nächsten Neustart):
+//   /diagnose                    nur Zustand anzeigen
+//   /diagnose?camera=off|on      Kamera ganz abschalten (kein XCLK, kein DMA) bzw. wieder an
+//   /diagnose?xclk_mhz=10        Kamera mit anderem Takt neu starten
+//   /diagnose?tx_power_dbm=8.5   WLAN-Sendeleistung (2..19.5); weniger = weniger
+//                                Stromspitzen, falls die Versorgung beim Senden einbricht
+esp_err_t handleDiagnosisRequest(httpd_req_t *request)
+{
+  char query[96] = "";
+  char value[16];
+  httpd_req_get_url_query_str(request, query, sizeof(query));
+
+  if (httpd_query_key_value(query, "tx_power_dbm", value, sizeof(value)) == ESP_OK) {
+    const float transmitPowerDbm = constrain(atof(value), 2.0f, 19.5f);
+    // wifi_power_t zählt in Viertel-dBm
+    WiFi.setTxPower(static_cast<wifi_power_t>(lroundf(transmitPowerDbm * 4)));
+  }
+
+  bool shouldRestartCamera = false;
+  bool shouldCameraRun = isCameraReady;
+  if (httpd_query_key_value(query, "xclk_mhz", value, sizeof(value)) == ESP_OK) {
+    currentXclkFrequencyHz = constrain(atoi(value), 1, 24) * 1000000;
+    shouldRestartCamera = true;
+    shouldCameraRun = true;
+  }
+  if (httpd_query_key_value(query, "camera", value, sizeof(value)) == ESP_OK) {
+    shouldCameraRun = strcmp(value, "on") == 0;
+    shouldRestartCamera = shouldRestartCamera || shouldCameraRun != isCameraReady;
+  }
+  if (shouldRestartCamera) {
+    if (isCameraReady) {
+      isCameraReady = false;
+      delay(200);  // laufenden Stream sein aktuelles Bild zurückgeben lassen
+      esp_camera_deinit();
+    }
+    if (shouldCameraRun) {
+      isCameraReady = initializeCamera();
+    }
+  }
+
+  char response[256];
+  snprintf(response, sizeof(response),
+           "camera=%s xclk_mhz=%d tx_power_dbm=%.2f rssi_dbm=%d free_heap=%u\n",
+           isCameraReady ? "on" : "off", currentXclkFrequencyHz / 1000000,
+           WiFi.getTxPower() / 4.0f, WiFi.RSSI(), static_cast<unsigned>(ESP.getFreeHeap()));
+  Serial.printf("[CAMERA] Diagnose: %s", response);
+  httpd_resp_set_type(request, "text/plain");
+  return httpd_resp_sendstr(request, response);
+}
+
 // Zwei getrennte Server (wie im CameraWebServer-Beispiel von Espressif): jeder
 // esp_http_server bearbeitet Anfragen nacheinander in einem einzigen Task. Ein
 // laufender Stream würde sonst alle anderen Anfragen bis zum Verbindungsende blockieren.
@@ -374,6 +464,10 @@ void startHttpServers()
     const httpd_uri_t captureRoute = {"/capture", HTTP_GET, handleCaptureRequest, nullptr};
     httpd_register_uri_handler(pageServer, &indexRoute);
     httpd_register_uri_handler(pageServer, &captureRoute);
+    const httpd_uri_t speedTestRoute = {"/speedtest", HTTP_GET, handleSpeedTestRequest, nullptr};
+    const httpd_uri_t diagnosisRoute = {"/diagnose", HTTP_GET, handleDiagnosisRequest, nullptr};
+    httpd_register_uri_handler(pageServer, &speedTestRoute);
+    httpd_register_uri_handler(pageServer, &diagnosisRoute);
     Serial.printf("[CAMERA] Testseite auf Port %d\n", CLAW_CAMERA_PAGE_HTTP_PORT);
   } else {
     Serial.println("[CAMERA] HTTP-Server für die Testseite konnte nicht gestartet werden");
