@@ -90,7 +90,11 @@
       // in config.ini (läuft auch beim Docker-Build) — nicht von Hand ändern.
       var cameraStreamUrl = "http://192.168.0.50:81/stream";
       var cameraSnapshotUrl = "http://192.168.0.50/capture";
-      var minimumMillisecondsBetweenRequests = 250;
+      var minimumMillisecondsBetweenRequests = 67;
+
+      // Browser der Nintendo Switch (1 und 2) stellen MJPEG nicht oder nur ruckelnd
+      // dar: dort gleich Einzelbilder, wie es vor dem Livestream immer lief.
+      var isNintendoBrowser = /Nintendo/i.test(navigator.userAgent);
 
       var STREAM_START_TIMEOUT_MILLISECONDS = 4000;
       var STREAM_RETRY_DELAY_MILLISECONDS = 2000;
@@ -203,9 +207,13 @@
       window.addEventListener("orientationchange", function () { setTimeout(hideAddressBarByScrolling, 300); });
       requestFullscreen();  // klappt nur, wenn der Browser es ohne Nutzeraktion erlaubt
 
-      cameraImage.onerror = handleStreamError;
       cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);
-      startStream();
+      if (isNintendoBrowser) {
+        switchToSnapshots();
+      } else {
+        cameraImage.onerror = handleStreamError;
+        startStream();
+      }
     })();
   </script>
 </body>
