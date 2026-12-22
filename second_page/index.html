@@ -50,6 +50,18 @@
       object-fit: contain;
     }
 
+    .frame-rate {
+      position: fixed;
+      top: 8px;
+      left: 8px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.6);
+      color: #7ee787;
+      font: 14px monospace;
+      pointer-events: none;
+    }
+
     /* Hinweis nur, solange Vollbild möglich, aber noch nicht aktiv ist (siehe Skript) */
     .fullscreen-hint {
       position: fixed;
@@ -126,27 +138,112 @@
         }
       }
 
-      // ─── Rückfall: Einzelbilder ───────────────────────────────────────────
+      // ─── Einzelbilder (Switch bzw. Rückfall) ──────────────────────────────
+      // Drei <img> übereinander: eins ist sichtbar, die anderen laden schon die
+      // nächsten Bilder. So überlappen sich die Netzwerk-Runden (bis zu
+      // MAXIMUM_SNAPSHOTS_IN_FLIGHT Anfragen gleichzeitig), und das sichtbare
+      // Bild bleibt stehen, bis das nächste fertig dekodiert ist — kein Flackern,
+      // kein Warten auf die Anfrage im sichtbaren Bild.
 
-      function scheduleNextSnapshot() {
-        var elapsedMilliseconds = new Date().getTime() - lastRequestTime;
-        setTimeout(requestNextSnapshot,
-          Math.max(0, minimumMillisecondsBetweenRequests - elapsedMilliseconds));
+      var MAXIMUM_SNAPSHOTS_IN_FLIGHT = 2;
+      var SNAPSHOT_ERROR_PAUSE_MILLISECONDS = 500;
+      var snapshotSlots = [];
+      var shownFrameNumber = 0;
+      var lastErrorTime = 0;
+
+      function createSnapshotSlot(imageElement) {
+        var slot = { image: imageElement, frameNumber: 0, isLoading: false, isShown: false };
+        imageElement.onload = function () { handleSnapshotLoaded(slot); };
+        imageElement.onerror = function () {
+          slot.isLoading = false;
+          lastErrorTime = new Date().getTime();
+        };
+        return slot;
       }
 
-      function requestNextSnapshot() {
-        lastRequestTime = new Date().getTime();
+      function showSnapshotSlot(slotToShow) {
+        for (var index = 0; index < snapshotSlots.length; index++) {
+          var slot = snapshotSlots[index];
+          slot.isShown = slot === slotToShow;
+          slot.image.style.visibility = slot.isShown ? "visible" : "hidden";
+        }
+        shownFrameNumber = slotToShow.frameNumber;
+        countShownFrame();
+      }
+
+      function handleSnapshotLoaded(slot) {
+        slot.isLoading = false;
+        // Kann eine ältere Anfrage nach einer neueren ankommen: dann verwerfen
+        if (slot.frameNumber <= shownFrameNumber) return;
+        // decode(): erst sichtbar schalten, wenn das Bild fertig dekodiert ist
+        if (slot.image.decode) {
+          slot.image.decode().then(function () {
+            if (slot.frameNumber > shownFrameNumber) showSnapshotSlot(slot);
+          }, function () {});
+        } else {
+          showSnapshotSlot(slot);
+        }
+      }
+
+      function requestSnapshotsIfDue() {
+        var now = new Date().getTime();
+        if (now - lastErrorTime < SNAPSHOT_ERROR_PAUSE_MILLISECONDS) return;
+        if (now - lastRequestTime < minimumMillisecondsBetweenRequests) return;
+
+        var loadingCount = 0;
+        var freeSlot = null;
+        for (var index = 0; index < snapshotSlots.length; index++) {
+          var slot = snapshotSlots[index];
+          if (slot.isLoading) loadingCount++;
+          else if (!slot.isShown && !freeSlot) freeSlot = slot;
+        }
+        if (!freeSlot || loadingCount >= MAXIMUM_SNAPSHOTS_IN_FLIGHT) return;
+
+        lastRequestTime = now;
         requestCounter += 1;
-        cameraImage.src = cameraSnapshotUrl + "?frame=" + requestCounter;
+        freeSlot.frameNumber = requestCounter;
+        freeSlot.isLoading = true;
+        // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
+        freeSlot.image.src = cameraSnapshotUrl + "?frame=" + requestCounter;
       }
 
       function switchToSnapshots() {
         isUsingSnapshots = true;
-        cameraImage.onload = scheduleNextSnapshot;
-        cameraImage.onerror = function () {
-          setTimeout(requestNextSnapshot, 500);
-        };
-        requestNextSnapshot();
+        snapshotSlots.push(createSnapshotSlot(cameraImage));
+        for (var index = 1; index <= MAXIMUM_SNAPSHOTS_IN_FLIGHT; index++) {
+          var image = document.createElement("img");
+          image.className = "camera-image";
+          image.alt = "";
+          image.style.visibility = "hidden";
+          cameraImage.parentNode.insertBefore(image, cameraImage.nextSibling);
+          snapshotSlots.push(createSnapshotSlot(image));
+        }
+        // Häufig nachsehen, ob eine Anfrage fällig ist (billig: meist passiert nichts)
+        setInterval(requestSnapshotsIfDue, 10);
+        requestSnapshotsIfDue();
+      }
+
+      // ─── Bildraten-Anzeige: Seite mit ?fps aufrufen ───────────────────────
+
+      var isFrameRateShown = /[?&]fps\b/.test(location.search);
+      var frameRateLabel = null;
+      var shownFramesSinceLastUpdate = 0;
+
+      function countShownFrame() {
+        shownFramesSinceLastUpdate++;
+      }
+
+      if (isFrameRateShown) {
+        frameRateLabel = document.createElement("div");
+        frameRateLabel.className = "frame-rate";
+        document.body.appendChild(frameRateLabel);
+        setInterval(function () {
+          var mode = isUsingSnapshots ? "Einzelbilder" : "Stream";
+          var text = isUsingSnapshots ? shownFramesSinceLastUpdate + " fps" : "MJPEG";
+          frameRateLabel.innerHTML = "";
+          frameRateLabel.appendChild(document.createTextNode(mode + ": " + text));
+          shownFramesSinceLastUpdate = 0;
+        }, 1000);
       }
 
       // ─── Vollbild ─────────────────────────────────────────────────────────
