@@ -75,6 +75,48 @@
       font: 15px sans-serif;
       pointer-events: none;
     }
+
+    /* Testmenü: 3x schnell oben links antippen (siehe Skript). Für Browser wie
+       den der Switch, in denen man die Adresse nicht selbst eintippen kann. */
+    .test-menu {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      overflow-y: auto;
+      padding: 16px;
+      background: rgba(13, 17, 23, 0.94);
+      color: #e6edf3;
+      font: 16px sans-serif;
+      z-index: 10;
+    }
+
+    .test-menu h2 {
+      margin: 0 0 4px;
+      font-size: 20px;
+    }
+
+    .test-menu p {
+      margin: 0 0 12px;
+      color: #8b949e;
+    }
+
+    .test-menu a {
+      display: inline-block;
+      margin: 0 8px 8px 0;
+      padding: 12px 16px;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      background: #161b22;
+      color: #e6edf3;
+      text-decoration: none;
+    }
+
+    .test-menu a.is-active {
+      border-color: #7ee787;
+      color: #7ee787;
+    }
   </style>
 </head>
 <body>
@@ -83,18 +125,28 @@
        kompletten Neuladens aber nur wenige Bilder pro Sekunde. -->
   <iframe class="camera-frame" id="camera-frame" src="/camera-frame.html" title="Live-Kamerabild der Klaue"></iframe>
 
-  <!-- Mit JavaScript: iframe durch ein <img> mit dem MJPEG-Livestream ersetzen.
-       Kommt nach STREAM_START_TIMEOUT kein Bild an, wird auf Einzelbilder
-       umgeschaltet: manche Captive-Portal-Browser (z.B. Switch 2) stellen
-       multipart/x-mixed-replace nicht dar, und die ESP32-CAM bedient den Stream
-       nur für einen Zuschauer — weitere bekommen so wenigstens Einzelbilder.
+  <!-- Mit JavaScript: iframe durch das Kamerabild ersetzen. Drei Betriebsarten:
+         stream     MJPEG-Stream direkt im <img> (Standard; flüssig, eine Verbindung)
+         snapshots  Einzelbilder, mehrere gleichzeitig unterwegs (Standard für die
+                    Switch: ihr Browser stellt MJPEG im <img> nicht/ruckelnd dar)
+         fetch      MJPEG-Stream per fetch() selbst auslesen und Bild für Bild
+                    anzeigen — für Browser, die MJPEG im <img> nicht können
+       Zum Ausprobieren ohne Neubau über die Adresse einstellbar (oder über das
+       Testmenü: 3x schnell oben links antippen), z.B.
+         /?fps&mode=fetch&width=480&quality=60
+         fps        Messwerte oben links einblenden
+         mode       stream | snapshots | fetch
+         rate       höchstens so viele Einzelbilder pro Sekunde anfragen (snapshots)
+         parallel   so viele Einzelbilder gleichzeitig anfragen (snapshots, Standard 2)
+         width      Bildbreite in Pixeln  } rechnet nur der Kamera-Emulator um,
+         quality    JPEG-Qualität 10-95   } die ESP32-CAM ignoriert beides
+       Kommt in stream/fetch nach 4 s kein Bild, geht es mit Einzelbildern weiter
+       (die ESP32-CAM bedient den Stream nur für EINEN Zuschauer).
        Bewusst ES5 (var, function) für alte WebKit-Browser. -->
   <script>
     (function () {
       var cameraFrame = document.getElementById("camera-frame");
       var cameraImage = document.createElement("img");
-      var requestCounter = 0;
-
       cameraImage.className = "camera-image";
       cameraImage.alt = "Live-Kamerabild der Klaue";
 
@@ -104,146 +156,308 @@
       var cameraSnapshotUrl = "http://192.168.0.50/capture";
       var minimumMillisecondsBetweenRequests = 67;
 
-      // Browser der Nintendo Switch (1 und 2) stellen MJPEG nicht oder nur ruckelnd
-      // dar: dort gleich Einzelbilder, wie es vor dem Livestream immer lief.
-      var isNintendoBrowser = /Nintendo/i.test(navigator.userAgent);
-
       var STREAM_START_TIMEOUT_MILLISECONDS = 4000;
       var STREAM_RETRY_DELAY_MILLISECONDS = 2000;
-      var isUsingSnapshots = false;
-      var lastRequestTime = 0;
+      var SNAPSHOT_ERROR_PAUSE_MILLISECONDS = 500;
 
-      // ─── Livestream ───────────────────────────────────────────────────────
-
-      function hasStreamDeliveredFrame() {
-        return cameraImage.naturalWidth > 0;
+      function now() {
+        return new Date().getTime();
       }
 
-      function startStream() {
-        // Wechselnder Query-Parameter: frische Verbindung statt Browser-Cache
-        cameraImage.src = cameraStreamUrl + "?session=" + new Date().getTime();
-        setTimeout(function () {
-          if (!isUsingSnapshots && !hasStreamDeliveredFrame()) {
-            switchToSnapshots();
+      // ─── Einstellungen über die Adresse ───────────────────────────────────
+
+      function readUrlParameter(name) {
+        var match = new RegExp("[?&]" + name + "(=([^&]*))?(&|$)").exec(location.search);
+        if (!match) return null;
+        return match[2] === undefined ? "" : decodeURIComponent(match[2]);
+      }
+
+      function readNumberParameter(name, minimum, maximum) {
+        var number = parseFloat(readUrlParameter(name));
+        return isNaN(number) ? null : Math.max(minimum, Math.min(maximum, number));
+      }
+
+      function addQuery(url, query) {
+        return url + (url.indexOf("?") === -1 ? "?" : "&") + query;
+      }
+
+      // Browser der Nintendo Switch (1 und 2) stellen MJPEG im <img> nicht oder
+      // nur ruckelnd dar: dort ohne Angabe gleich Einzelbilder.
+      var isNintendoBrowser = /Nintendo/i.test(navigator.userAgent);
+      var requestedMode = readUrlParameter("mode");
+      var mode = requestedMode === "stream" || requestedMode === "snapshots" || requestedMode === "fetch"
+        ? requestedMode : (isNintendoBrowser ? "snapshots" : "stream");
+
+      var requestedFrameRate = readNumberParameter("rate", 1, 60);
+      if (requestedFrameRate) minimumMillisecondsBetweenRequests = 1000 / requestedFrameRate;
+      var maximumSnapshotsInFlight = Math.round(readNumberParameter("parallel", 1, 6) || 2);
+      var imageWidth = readNumberParameter("width", 80, 1920);
+      var imageQuality = readNumberParameter("quality", 10, 95);
+      var imageOptionsQuery = (imageWidth ? "&width=" + Math.round(imageWidth) : "") +
+                              (imageQuality ? "&quality=" + Math.round(imageQuality) : "");
+
+      // ─── Messwerte (?fps) ─────────────────────────────────────────────────
+
+      var statistics = { shownFrames: 0, loadMilliseconds: 0, loadCount: 0,
+                         decodeMilliseconds: 0, decodeCount: 0, droppedFrames: 0 };
+
+      function startStatisticsDisplay() {
+        if (readUrlParameter("fps") === null) return;
+        var label = document.createElement("div");
+        label.className = "frame-rate";
+        document.body.appendChild(label);
+        setInterval(function () {
+          var parts = [mode];
+          if (mode === "stream") {
+            parts.push("Bildrate im <img> nicht messbar");
+          } else {
+            parts.push(statistics.shownFrames + " fps");
+            if (statistics.loadCount) parts.push("Laden " + Math.round(statistics.loadMilliseconds / statistics.loadCount) + " ms");
+            if (statistics.decodeCount) parts.push("Dekodieren " + Math.round(statistics.decodeMilliseconds / statistics.decodeCount) + " ms");
+            if (statistics.droppedFrames) parts.push("verworfen " + statistics.droppedFrames);
           }
+          if (mode === "snapshots") parts.push("parallel " + maximumSnapshotsInFlight + ", max " + Math.round(1000 / minimumMillisecondsBetweenRequests) + "/s");
+          if (imageOptionsQuery) parts.push(imageOptionsQuery.replace(/&/g, " ").replace(/^ /, ""));
+          label.innerHTML = "";
+          label.appendChild(document.createTextNode(parts.join(" · ")));
+          statistics.shownFrames = statistics.loadMilliseconds = statistics.loadCount = 0;
+          statistics.decodeMilliseconds = statistics.decodeCount = statistics.droppedFrames = 0;
+        }, 1000);
+      }
+
+      // Bild erst sichtbar schalten, wenn es fertig dekodiert ist (sonst ruckelt
+      // das Umschalten). decode() kennen nicht alle Browser.
+      function whenDecoded(image, callback) {
+        var decodeStartTime = now();
+        function finish() {
+          statistics.decodeMilliseconds += now() - decodeStartTime;
+          statistics.decodeCount++;
+          callback();
+        }
+        if (image.decode) image.decode().then(finish, finish);
+        else finish();
+      }
+
+      function createHiddenImage() {
+        var image = document.createElement("img");
+        image.className = "camera-image";
+        image.alt = "";
+        image.style.visibility = "hidden";
+        cameraImage.parentNode.insertBefore(image, cameraImage.nextSibling);
+        return image;
+      }
+
+      function showOnly(imageToShow, images) {
+        for (var index = 0; index < images.length; index++) {
+          images[index].style.visibility = images[index] === imageToShow ? "visible" : "hidden";
+        }
+        statistics.shownFrames++;
+      }
+
+      // ─── Betriebsart stream: MJPEG direkt im <img> ────────────────────────
+
+      var hasSwitchedToSnapshots = false;
+
+      function startImageStream() {
+        cameraImage.onerror = function () {
+          if (hasSwitchedToSnapshots) return;
+          // Lief der Stream schon (Kamera neu gestartet, WLAN kurz weg): neu verbinden.
+          // Lief er nie, übernimmt der Timeout unten.
+          if (cameraImage.naturalWidth > 0) setTimeout(startImageStream, STREAM_RETRY_DELAY_MILLISECONDS);
+        };
+        // Wechselnder Query-Parameter: frische Verbindung statt Browser-Cache
+        cameraImage.src = addQuery(cameraStreamUrl, "session=" + now() + imageOptionsQuery);
+        setTimeout(function () {
+          if (!hasSwitchedToSnapshots && !(cameraImage.naturalWidth > 0)) switchToSnapshots();
         }, STREAM_START_TIMEOUT_MILLISECONDS);
       }
 
-      function handleStreamError() {
-        if (isUsingSnapshots) return;
-        // Stream lief schon (ESP neu gestartet, WLAN kurz weg): neu verbinden.
-        // Lief er nie, übernimmt der Timeout aus startStream().
-        if (hasStreamDeliveredFrame()) {
-          setTimeout(startStream, STREAM_RETRY_DELAY_MILLISECONDS);
+      // ─── Betriebsart snapshots: Einzelbilder, mehrere gleichzeitig ────────
+      // maximumSnapshotsInFlight + 1 <img> übereinander: eins ist sichtbar, die
+      // anderen laden schon die nächsten Bilder. So überlappen sich die
+      // Netzwerk-Runden, und das sichtbare Bild bleibt stehen, bis das nächste
+      // fertig dekodiert ist.
+
+      function startSnapshots() {
+        var slots = [];
+        var images = [cameraImage];
+        var requestCounter = 0;
+        var shownFrameNumber = 0;
+        var lastRequestTime = 0;
+        var lastErrorTime = 0;
+
+        for (var index = 0; index < maximumSnapshotsInFlight; index++) images.push(createHiddenImage());
+        for (var imageIndex = 0; imageIndex < images.length; imageIndex++) {
+          slots.push(createSlot(images[imageIndex]));
         }
-      }
 
-      // ─── Einzelbilder (Switch bzw. Rückfall) ──────────────────────────────
-      // Drei <img> übereinander: eins ist sichtbar, die anderen laden schon die
-      // nächsten Bilder. So überlappen sich die Netzwerk-Runden (bis zu
-      // MAXIMUM_SNAPSHOTS_IN_FLIGHT Anfragen gleichzeitig), und das sichtbare
-      // Bild bleibt stehen, bis das nächste fertig dekodiert ist — kein Flackern,
-      // kein Warten auf die Anfrage im sichtbaren Bild.
-
-      var MAXIMUM_SNAPSHOTS_IN_FLIGHT = 2;
-      var SNAPSHOT_ERROR_PAUSE_MILLISECONDS = 500;
-      var snapshotSlots = [];
-      var shownFrameNumber = 0;
-      var lastErrorTime = 0;
-
-      function createSnapshotSlot(imageElement) {
-        var slot = { image: imageElement, frameNumber: 0, isLoading: false, isShown: false };
-        imageElement.onload = function () { handleSnapshotLoaded(slot); };
-        imageElement.onerror = function () {
-          slot.isLoading = false;
-          lastErrorTime = new Date().getTime();
-        };
-        return slot;
-      }
-
-      function showSnapshotSlot(slotToShow) {
-        for (var index = 0; index < snapshotSlots.length; index++) {
-          var slot = snapshotSlots[index];
-          slot.isShown = slot === slotToShow;
-          slot.image.style.visibility = slot.isShown ? "visible" : "hidden";
+        function createSlot(image) {
+          var slot = { image: image, frameNumber: 0, requestTime: 0, isLoading: false, isShown: false };
+          image.onload = function () {
+            slot.isLoading = false;
+            statistics.loadMilliseconds += now() - slot.requestTime;
+            statistics.loadCount++;
+            // Kam eine ältere Anfrage nach einer neueren an: verwerfen
+            if (slot.frameNumber <= shownFrameNumber) { statistics.droppedFrames++; return; }
+            whenDecoded(image, function () {
+              if (slot.frameNumber <= shownFrameNumber) { statistics.droppedFrames++; return; }
+              shownFrameNumber = slot.frameNumber;
+              for (var index = 0; index < slots.length; index++) slots[index].isShown = slots[index] === slot;
+              showOnly(image, images);
+            });
+          };
+          image.onerror = function () {
+            slot.isLoading = false;
+            lastErrorTime = now();
+          };
+          return slot;
         }
-        shownFrameNumber = slotToShow.frameNumber;
-        countShownFrame();
-      }
 
-      function handleSnapshotLoaded(slot) {
-        slot.isLoading = false;
-        // Kann eine ältere Anfrage nach einer neueren ankommen: dann verwerfen
-        if (slot.frameNumber <= shownFrameNumber) return;
-        // decode(): erst sichtbar schalten, wenn das Bild fertig dekodiert ist
-        if (slot.image.decode) {
-          slot.image.decode().then(function () {
-            if (slot.frameNumber > shownFrameNumber) showSnapshotSlot(slot);
-          }, function () {});
-        } else {
-          showSnapshotSlot(slot);
+        function requestSnapshotIfDue() {
+          var time = now();
+          if (time - lastErrorTime < SNAPSHOT_ERROR_PAUSE_MILLISECONDS) return;
+          if (time - lastRequestTime < minimumMillisecondsBetweenRequests) return;
+          var loadingCount = 0;
+          var freeSlot = null;
+          for (var index = 0; index < slots.length; index++) {
+            if (slots[index].isLoading) loadingCount++;
+            else if (!slots[index].isShown && !freeSlot) freeSlot = slots[index];
+          }
+          if (!freeSlot || loadingCount >= maximumSnapshotsInFlight) return;
+
+          lastRequestTime = time;
+          requestCounter++;
+          freeSlot.frameNumber = requestCounter;
+          freeSlot.requestTime = time;
+          freeSlot.isLoading = true;
+          // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
+          freeSlot.image.src = addQuery(cameraSnapshotUrl, "frame=" + requestCounter + imageOptionsQuery);
         }
-      }
 
-      function requestSnapshotsIfDue() {
-        var now = new Date().getTime();
-        if (now - lastErrorTime < SNAPSHOT_ERROR_PAUSE_MILLISECONDS) return;
-        if (now - lastRequestTime < minimumMillisecondsBetweenRequests) return;
-
-        var loadingCount = 0;
-        var freeSlot = null;
-        for (var index = 0; index < snapshotSlots.length; index++) {
-          var slot = snapshotSlots[index];
-          if (slot.isLoading) loadingCount++;
-          else if (!slot.isShown && !freeSlot) freeSlot = slot;
-        }
-        if (!freeSlot || loadingCount >= MAXIMUM_SNAPSHOTS_IN_FLIGHT) return;
-
-        lastRequestTime = now;
-        requestCounter += 1;
-        freeSlot.frameNumber = requestCounter;
-        freeSlot.isLoading = true;
-        // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
-        freeSlot.image.src = cameraSnapshotUrl + "?frame=" + requestCounter;
+        // Häufig nachsehen, ob eine Anfrage fällig ist (billig: meist passiert nichts)
+        setInterval(requestSnapshotIfDue, 5);
+        requestSnapshotIfDue();
       }
 
       function switchToSnapshots() {
-        isUsingSnapshots = true;
-        snapshotSlots.push(createSnapshotSlot(cameraImage));
-        for (var index = 1; index <= MAXIMUM_SNAPSHOTS_IN_FLIGHT; index++) {
-          var image = document.createElement("img");
-          image.className = "camera-image";
-          image.alt = "";
-          image.style.visibility = "hidden";
-          cameraImage.parentNode.insertBefore(image, cameraImage.nextSibling);
-          snapshotSlots.push(createSnapshotSlot(image));
+        if (hasSwitchedToSnapshots) return;
+        hasSwitchedToSnapshots = true;
+        cameraImage.onerror = null;
+        mode = "snapshots";
+        startSnapshots();
+      }
+
+      // ─── Betriebsart fetch: MJPEG per fetch() selbst zerlegen ─────────────
+      // Eine einzige Verbindung, kein Anfrage-Overhead pro Bild. Jedes JPEG wird
+      // anhand der Content-Length seines Multipart-Teils herausgeschnitten und als
+      // Blob in einem von zwei <img> angezeigt. Kommen Bilder schneller, als der
+      // Browser sie dekodiert, wird immer nur das neueste angezeigt.
+
+      var HEADER_END = [13, 10, 13, 10];  // \r\n\r\n
+
+      function isFetchStreamSupported() {
+        return !!(window.fetch && window.ReadableStream && window.Uint8Array && window.Blob &&
+                  window.URL && URL.createObjectURL);
+      }
+
+      function findHeaderEnd(bytes) {
+        var searchLimit = Math.min(bytes.length - 3, 1024);
+        for (var index = 0; index < searchLimit; index++) {
+          if (bytes[index] === 13 && bytes[index + 1] === 10 && bytes[index + 2] === 13 && bytes[index + 3] === 10) {
+            return index;
+          }
         }
-        // Häufig nachsehen, ob eine Anfrage fällig ist (billig: meist passiert nichts)
-        setInterval(requestSnapshotsIfDue, 10);
-        requestSnapshotsIfDue();
+        return -1;
       }
 
-      // ─── Bildraten-Anzeige: Seite mit ?fps aufrufen ───────────────────────
+      function startFetchStream() {
+        if (!isFetchStreamSupported()) { switchToSnapshots(); return; }
 
-      var isFrameRateShown = /[?&]fps\b/.test(location.search);
-      var frameRateLabel = null;
-      var shownFramesSinceLastUpdate = 0;
+        var frontImage = cameraImage;
+        var backImage = createHiddenImage();
+        var images = [frontImage, backImage];
+        var pendingFrame = null;
+        var isDisplayingFrame = false;
+        var hasReceivedFrame = false;
 
-      function countShownFrame() {
-        shownFramesSinceLastUpdate++;
-      }
+        function displayPendingFrame() {
+          if (!pendingFrame || isDisplayingFrame) return;
+          var frameBytes = pendingFrame;
+          pendingFrame = null;
+          isDisplayingFrame = true;
+          var objectUrl = URL.createObjectURL(new Blob([frameBytes], { type: "image/jpeg" }));
+          var loadStartTime = now();
+          backImage.onload = function () {
+            statistics.loadMilliseconds += now() - loadStartTime;
+            statistics.loadCount++;
+            whenDecoded(backImage, function () {
+              showOnly(backImage, images);
+              if (frontImage.src && frontImage.src.indexOf("blob:") === 0) URL.revokeObjectURL(frontImage.src);
+              var previousFront = frontImage;
+              frontImage = backImage;
+              backImage = previousFront;
+              isDisplayingFrame = false;
+              displayPendingFrame();
+            });
+          };
+          backImage.onerror = function () {
+            URL.revokeObjectURL(objectUrl);
+            isDisplayingFrame = false;
+            displayPendingFrame();
+          };
+          backImage.src = objectUrl;
+        }
 
-      if (isFrameRateShown) {
-        frameRateLabel = document.createElement("div");
-        frameRateLabel.className = "frame-rate";
-        document.body.appendChild(frameRateLabel);
-        setInterval(function () {
-          var mode = isUsingSnapshots ? "Einzelbilder" : "Stream";
-          var text = isUsingSnapshots ? shownFramesSinceLastUpdate + " fps" : "MJPEG";
-          frameRateLabel.innerHTML = "";
-          frameRateLabel.appendChild(document.createTextNode(mode + ": " + text));
-          shownFramesSinceLastUpdate = 0;
-        }, 1000);
+        function receiveFrame(frameBytes) {
+          hasReceivedFrame = true;
+          if (pendingFrame) statistics.droppedFrames++;
+          pendingFrame = frameBytes;
+          displayPendingFrame();
+        }
+
+        function connect() {
+          var buffer = new Uint8Array(0);
+          fetch(addQuery(cameraStreamUrl, "session=" + now() + imageOptionsQuery), { cache: "no-store" })
+            .then(function (response) {
+              if (!response.ok || !response.body) throw new Error("HTTP " + response.status);
+              var reader = response.body.getReader();
+
+              function extractFrames() {
+                while (true) {
+                  var headerEnd = findHeaderEnd(buffer);
+                  if (headerEnd < 0) return;
+                  var headerText = String.fromCharCode.apply(null, buffer.subarray(0, headerEnd));
+                  var lengthMatch = /Content-Length:\s*(\d+)/i.exec(headerText);
+                  var frameStart = headerEnd + HEADER_END.length;
+                  if (!lengthMatch) { buffer = buffer.subarray(frameStart); continue; }
+                  var frameLength = parseInt(lengthMatch[1], 10);
+                  if (buffer.length < frameStart + frameLength) return;  // Bild noch unvollständig
+                  receiveFrame(buffer.slice(frameStart, frameStart + frameLength));
+                  buffer = buffer.subarray(frameStart + frameLength);
+                }
+              }
+
+              function readChunk(result) {
+                if (result.done) throw new Error("Stream beendet");
+                var merged = new Uint8Array(buffer.length + result.value.length);
+                merged.set(buffer);
+                merged.set(result.value, buffer.length);
+                buffer = merged;
+                extractFrames();
+                return reader.read().then(readChunk);
+              }
+              return reader.read().then(readChunk);
+            })
+            ["catch"](function () {
+              if (hasSwitchedToSnapshots) return;
+              if (hasReceivedFrame) setTimeout(connect, STREAM_RETRY_DELAY_MILLISECONDS);
+            });
+        }
+
+        connect();
+        setTimeout(function () {
+          if (!hasReceivedFrame) switchToSnapshots();
+        }, STREAM_START_TIMEOUT_MILLISECONDS);
       }
 
       // ─── Vollbild ─────────────────────────────────────────────────────────
@@ -304,13 +518,80 @@
       window.addEventListener("orientationchange", function () { setTimeout(hideAddressBarByScrolling, 300); });
       requestFullscreen();  // klappt nur, wenn der Browser es ohne Nutzeraktion erlaubt
 
-      cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);
-      if (isNintendoBrowser) {
-        switchToSnapshots();
-      } else {
-        cameraImage.onerror = handleStreamError;
-        startStream();
+      // ─── Testmenü ─────────────────────────────────────────────────────────
+      // 3x innerhalb von 1,5 s in die linke obere Ecke tippen: Liste mit allen
+      // Testvarianten als Links (setzen die Adress-Parameter von oben). Nötig,
+      // weil man im Captive-Portal-Browser der Switch keine Adresse eintippen kann.
+
+      var TEST_MENU_CORNER_PIXELS = 120;
+      var TEST_MENU_TAP_COUNT = 3;
+      var TEST_MENU_TAP_WINDOW_MILLISECONDS = 1500;
+      var testVariants = [
+        ["Normal (ohne Messwerte)", ""],
+        ["Automatisch + Messwerte", "?fps"],
+        ["Stream im Bild", "?fps&mode=stream"],
+        ["Fetch", "?fps&mode=fetch"],
+        ["Fetch 480 px, Qualität 60", "?fps&mode=fetch&width=480&quality=60"],
+        ["Fetch 320 px, Qualität 50", "?fps&mode=fetch&width=320&quality=50"],
+        ["Einzelbilder 15/s, 2 parallel", "?fps&mode=snapshots&rate=15&parallel=2"],
+        ["Einzelbilder 30/s, 3 parallel", "?fps&mode=snapshots&rate=30&parallel=3"],
+        ["Einzelbilder 60/s, 3 parallel", "?fps&mode=snapshots&rate=60&parallel=3"],
+        ["Einzelbilder 30/s, 3 parallel, 480 px, Qualität 60", "?fps&mode=snapshots&rate=30&parallel=3&width=480&quality=60"],
+        ["Einzelbilder 30/s, 4 parallel, 320 px, Qualität 50", "?fps&mode=snapshots&rate=30&parallel=4&width=320&quality=50"]
+      ];
+      var testMenu = null;
+      var cornerTapTimes = [];
+
+      function openTestMenu() {
+        if (testMenu) { testMenu.style.display = "block"; return; }
+        testMenu = document.createElement("div");
+        testMenu.className = "test-menu";
+        var heading = document.createElement("h2");
+        heading.appendChild(document.createTextNode("Kamera-Test"));
+        testMenu.appendChild(heading);
+        var description = document.createElement("p");
+        description.appendChild(document.createTextNode(
+          "Aktiv: " + (location.search || "(keine Parameter)") + " · Betriebsart " + mode +
+          ". Breite/Qualität rechnet nur der Kamera-Emulator um."));
+        testMenu.appendChild(description);
+        for (var index = 0; index < testVariants.length; index++) {
+          var link = document.createElement("a");
+          link.href = location.pathname + testVariants[index][1];
+          if (testVariants[index][1] === location.search) link.className = "is-active";
+          link.appendChild(document.createTextNode(testVariants[index][0]));
+          testMenu.appendChild(link);
+        }
+        var closeLink = document.createElement("a");
+        closeLink.href = "#";
+        closeLink.appendChild(document.createTextNode("Schließen"));
+        closeLink.onclick = function (event) {
+          event.preventDefault();
+          testMenu.style.display = "none";
+        };
+        testMenu.appendChild(closeLink);
+        document.body.appendChild(testMenu);
       }
+
+      document.addEventListener("click", function (event) {
+        if (testMenu && testMenu.style.display !== "none") return;
+        if (event.clientX > TEST_MENU_CORNER_PIXELS || event.clientY > TEST_MENU_CORNER_PIXELS) {
+          cornerTapTimes = [];
+          return;
+        }
+        var time = now();
+        cornerTapTimes.push(time);
+        while (cornerTapTimes.length && time - cornerTapTimes[0] > TEST_MENU_TAP_WINDOW_MILLISECONDS) cornerTapTimes.shift();
+        if (cornerTapTimes.length >= TEST_MENU_TAP_COUNT) {
+          cornerTapTimes = [];
+          openTestMenu();
+        }
+      });
+
+      cameraFrame.parentNode.replaceChild(cameraImage, cameraFrame);
+      startStatisticsDisplay();
+      if (mode === "fetch") startFetchStream();
+      else if (mode === "snapshots") switchToSnapshots();
+      else startImageStream();
     })();
   </script>
 </body>

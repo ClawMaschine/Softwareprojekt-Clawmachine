@@ -44,6 +44,11 @@ class LatestJpegFrameSource:
         with self.frame_condition:
             return self.latest_jpeg_frame
 
+    def read_numbered_jpeg_frame(self) -> tuple[int, bytes | None]:
+        """Wie read_jpeg_frame(), dazu die laufende Nummer des Bilds (z.B. als Cache-Schlüssel)."""
+        with self.frame_condition:
+            return self.latest_frame_number, self.latest_jpeg_frame
+
     def wait_for_next_jpeg_frame(self, last_frame_number: int,
                                  timeout_seconds: float = 2.0) -> tuple[int, bytes | None]:
         """Blockiert, bis ein Frame vorliegt, der neuer als last_frame_number ist (für den MJPEG-Stream)."""

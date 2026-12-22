@@ -7,6 +7,8 @@ was die ESP32-CAM bietet:
 - http://<esp32_static_ip>/capture     Einzelbild (Port 80), dazu / als Testseite
 - http://<esp32_static_ip>:81/stream   MJPEG-Stream (Port 81), anders als die ESP
                                        für beliebig viele Zuschauer gleichzeitig
+- /capture und /stream nehmen optional ?width=<Pixel>&quality=<10-95>: kleinere
+  bzw. stärker komprimierte Bilder (die ESP32-CAM ignoriert das)
 - MQTT unter clawmachine/<esp32_device_name>/: status (online/offline, retained),
   metadata/uptime alle 5 s und stream_url alle 10 s — wie die Firmware
 
@@ -29,10 +31,12 @@ import socket
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 from configparser import ConfigParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
+from urllib.parse import parse_qs, urlsplit
 
 import paho.mqtt.client as mqtt
 
@@ -277,6 +281,62 @@ class CameraMqttConnection:
             self.client.publish(self.configuration.topic("stream_url"), self.configuration.stream_url)
 
 
+# ─── Verkleinerte Bilder auf Wunsch (?width=&quality=) ────────────────────────
+
+class JpegResizer:
+    """Rechnet ein Kamerabild kleiner bzw. mit anderer JPEG-Qualität um.
+
+    Kleinere Bilder brauchen weniger Zeit im WLAN und beim Dekodieren im Browser,
+    das bringt z.B. dem langsamen Browser der Switch mehr Bilder pro Sekunde.
+    Ergebnisse werden je (Bildnummer, Breite, Qualität) zwischengespeichert: mehrere
+    Zuschauer mit denselben Werten kosten nur einmal Rechenzeit.
+    """
+
+    MAXIMUM_CACHED_IMAGES = 8
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cached_images: OrderedDict[tuple, bytes] = OrderedDict()
+
+    @staticmethod
+    def read_options(query_string: str) -> tuple[int | None, int | None]:
+        parameters = parse_qs(query_string)
+
+        def read_integer(name: str, minimum: int, maximum: int) -> int | None:
+            try:
+                return max(minimum, min(maximum, int(parameters[name][0])))
+            except (KeyError, ValueError, IndexError):
+                return None
+
+        return read_integer("width", 80, 1920), read_integer("quality", 10, 95)
+
+    def convert(self, frame_number: int, jpeg_bytes: bytes, width: int | None, quality: int | None) -> bytes:
+        if width is None and quality is None:
+            return jpeg_bytes
+        cache_key = (frame_number, width, quality)
+        with self.lock:
+            if cache_key in self.cached_images:
+                return self.cached_images[cache_key]
+
+        import cv2
+        import numpy
+
+        image = cv2.imdecode(numpy.frombuffer(jpeg_bytes, numpy.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            return jpeg_bytes
+        if width is not None and width < image.shape[1]:
+            height = round(image.shape[0] * width / image.shape[1])
+            image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        is_encoded, encoded_buffer = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality or 80])
+        converted_bytes = encoded_buffer.tobytes() if is_encoded else jpeg_bytes
+
+        with self.lock:
+            self.cached_images[cache_key] = converted_bytes
+            while len(self.cached_images) > self.MAXIMUM_CACHED_IMAGES:
+                self.cached_images.popitem(last=False)
+        return converted_bytes
+
+
 # ─── HTTP: /capture, /stream und Testseite wie die Firmware ───────────────────
 
 class CameraHttpServer(ThreadingHTTPServer):
@@ -292,6 +352,8 @@ class CameraHttpServer(ThreadingHTTPServer):
 
 def create_request_handler(camera: UsbCamera, configuration: CameraEmulatorConfiguration,
                            is_camera_active: threading.Event):
+    jpeg_resizer = JpegResizer()
+
     class CameraRequestHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"  # Keep-Alive wie bei der ESP
 
@@ -312,7 +374,9 @@ def create_request_handler(camera: UsbCamera, configuration: CameraEmulatorConfi
             self.wfile.write(body)
 
         def do_GET(self):
-            path = self.path.split("?", 1)[0]
+            url_parts = urlsplit(self.path)
+            path = url_parts.path
+            self.image_width, self.image_quality = JpegResizer.read_options(url_parts.query)
             if path == "/stream" and self.server.server_port == STREAM_HTTP_PORT:
                 self.send_stream()
             elif path == "/capture":
@@ -323,10 +387,11 @@ def create_request_handler(camera: UsbCamera, configuration: CameraEmulatorConfi
                 self.send_text(404, "Nicht gefunden")
 
         def send_snapshot(self):
-            jpeg_bytes = camera.read_jpeg_frame() if is_camera_active.is_set() else None
-            if jpeg_bytes is None:
+            frame_number, jpeg_bytes = camera.read_numbered_jpeg_frame()
+            if jpeg_bytes is None or not is_camera_active.is_set():
                 self.send_text(503, "Kamera nicht bereit")
                 return
+            jpeg_bytes = jpeg_resizer.convert(frame_number, jpeg_bytes, self.image_width, self.image_quality)
             self.send_response(200)
             self.send_common_headers("image/jpeg")
             self.send_header("Content-Length", str(len(jpeg_bytes)))
@@ -351,6 +416,8 @@ def create_request_handler(camera: UsbCamera, configuration: CameraEmulatorConfi
                     last_frame_number, jpeg_bytes = camera.wait_for_next_jpeg_frame(last_frame_number)
                     if jpeg_bytes is None:
                         continue
+                    jpeg_bytes = jpeg_resizer.convert(
+                        last_frame_number, jpeg_bytes, self.image_width, self.image_quality)
                     part_header = f"Content-Type: image/jpeg\r\nContent-Length: {len(jpeg_bytes)}\r\n\r\n"
                     # Boundary direkt nach dem Bild, sonst zeigen Browser es erst mit dem nächsten an
                     self.wfile.write(part_header.encode() + jpeg_bytes + boundary_line)
