@@ -47,7 +47,7 @@
   .state.exited::before, .state.dead::before { background: var(--danger); }
   .state.restarting::before, .state.created::before { background: var(--warn); }
   .muted { color: var(--muted); font-size: 13px; }
-  pre.console { background: var(--console); color: var(--console-text); border-radius: 6px; padding: 10px 12px;
+  pre.console, div.console { background: var(--console); color: var(--console-text); border-radius: 6px; padding: 10px 12px;
                 margin: 10px 0 0; height: 360px; overflow: auto; font: 12.5px/1.4 ui-monospace, monospace;
                 white-space: pre-wrap; word-break: break-word; }
   .job-state { font-weight: 600; }
@@ -58,6 +58,20 @@
   .error { color: var(--danger); min-height: 1.4em; }
   .two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
   @media (max-width: 900px) { .two-columns { grid-template-columns: 1fr; } }
+  .mqtt-status.connected { color: var(--ok); } .mqtt-status.disconnected { color: var(--danger); }
+  .mqtt-message { display: grid; grid-template-columns: max-content max-content 1fr; gap: 0 10px; }
+  .mqtt-message .time { color: #8a94a6; }
+  .mqtt-message .topic { color: #7fb4ff; }
+  .mqtt-message .topic.ota { color: #fdb022; font-weight: 600; }
+  .mqtt-message .payload { white-space: pre-wrap; word-break: break-word; }
+  .mqtt-message .retained { color: #8a94a6; font-style: italic; }
+  .mqtt-message mark { background: #6b5a00; color: #fff; border-radius: 2px; }
+  .mqtt-message mark.current { background: #fdb022; color: #000; }
+  .mqtt-filter-row { margin-top: 8px; }
+  .mqtt-filter-row input[type="search"] { flex: 1 1 260px; min-width: 0; }
+  .mqtt-filter-row .error { min-height: 0; font-size: 13px; }
+  @media (max-width: 700px) { .mqtt-message { grid-template-columns: max-content 1fr; }
+                              .mqtt-message .payload { grid-column: 1 / -1; padding-left: 12px; } }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -135,6 +149,31 @@
         <pre id="log-output" class="console"></pre>
       </section>
     </div>
+
+    <section>
+      <h2>MQTT-Nachrichten pro Board <span id="mqtt-status" class="mqtt-status muted"></span></h2>
+      <div class="row">
+        <select id="mqtt-board"></select>
+        <label class="muted"><input id="mqtt-hide-uptime" type="checkbox" checked> Uptime ausblenden</label>
+        <label class="muted"><input id="mqtt-pause" type="checkbox"> Pause</label>
+        <button id="mqtt-clear" class="small">Leeren</button>
+        <span id="mqtt-count" class="muted"></span>
+      </div>
+      <div class="row mqtt-filter-row">
+        <input id="mqtt-topic-filter" type="search" placeholder="Topic-Filter, z.B. +/ota/# oder position"
+               title="MQTT-Wildcards (+ = ein Teil, # = Rest) ab dem Board-Teil oder ganzes Topic; sonst Teilstring. ! davor = ausschließen. Mehrere mit Komma.">
+        <input id="mqtt-payload-filter" type="search" placeholder="Inhalt-Filter, z.B. claw: oder /Y:\d+/"
+               title="Teilstring (Groß/klein egal) oder /regulärer Ausdruck/. ! davor = ausschließen.">
+        <span id="mqtt-filter-error" class="error"></span>
+      </div>
+      <div class="row mqtt-filter-row">
+        <input id="mqtt-search" type="search" placeholder="Suchen (Enter = nächster Treffer)">
+        <button id="mqtt-search-previous" class="small" title="Vorheriger Treffer (Umschalt+Enter)">Zurück</button>
+        <button id="mqtt-search-next" class="small" title="Nächster Treffer (Enter)">Weiter</button>
+        <span id="mqtt-search-count" class="muted"></span>
+      </div>
+      <div id="mqtt-output" class="console"></div>
+    </section>
   </main>
 </div>
 
@@ -144,6 +183,10 @@
 const OVERVIEW_INTERVAL_MILLISECONDS = 3000;
 const JOB_INTERVAL_MILLISECONDS = 1000;
 const LOG_INTERVAL_MILLISECONDS = 3000;
+const MQTT_INTERVAL_MILLISECONDS = 1000;
+const MQTT_BOARDS_INTERVAL_MILLISECONDS = 3000;
+const MAXIMUM_SHOWN_MQTT_MESSAGES = 2000;
+const ALL_BOARDS = "";
 
 const elements = Object.fromEntries(
   [...document.querySelectorAll("[id]")].map(element => [element.id.replace(/-./g, part => part[1].toUpperCase()), element])
@@ -310,6 +353,7 @@ async function refreshOverview() {
     renderGitState(overview.git);
     renderOtaEnvironments(overview.otaEnvironments);
     renderLogServices(overview.services);
+    if (!elements.mqttBoard.options.length) refreshMqttBoards();
     if (overview.job && overview.job.id !== currentJobId) {
       // Befehl, der von einem anderen Browser oder vor dem Neuladen gestartet wurde
       followJob(overview.job.id, overview.job.title);
@@ -407,6 +451,241 @@ elements.logService.addEventListener("change", () => {
 });
 elements.logRefresh.addEventListener("click", refreshLogs);
 
+// ─── MQTT-Nachrichten ────────────────────────────────────────────────────────
+
+let mqttMessages = [];
+let mqttLatestSequence = 0;
+let mqttBoardOfMessages = null;  // für welches Board mqttMessages gilt
+let isMqttRequestRunning = false;
+
+function formatAge(seconds) {
+  if (seconds < 60) return `${Math.max(0, Math.round(seconds))} s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+  return `${Math.round(seconds / 3600)} h`;
+}
+
+function formatTime(timestampSeconds) {
+  const date = new Date(timestampSeconds * 1000);
+  return date.toLocaleTimeString("de-DE") + "." + String(date.getMilliseconds()).padStart(3, "0");
+}
+
+async function refreshMqttBoards() {
+  try {
+    const { isConnected, broker, boards } = await requestJson("/api/mqtt/boards");
+    elements.mqttStatus.className = `mqtt-status ${isConnected ? "connected" : "disconnected"}`;
+    elements.mqttStatus.textContent = isConnected ? `· verbunden mit ${broker}` : `· keine Verbindung zu ${broker}`;
+
+    // Eine aufgeklappte Auswahlliste würde beim Ersetzen zuklappen
+    if (document.activeElement === elements.mqttBoard) return;
+    const selected = elements.mqttBoard.value;
+    const now = Date.now() / 1000;
+    elements.mqttBoard.replaceChildren(
+      new Option("Alle Boards", ALL_BOARDS),
+      ...boards.map(board => new Option(
+        `${board.name} (${board.messageCount}, zuletzt vor ${formatAge(now - board.lastMessageAt)})`, board.name)),
+    );
+    if ([...elements.mqttBoard.options].some(option => option.value === selected)) {
+      elements.mqttBoard.value = selected;
+    }
+  } catch (error) { /* Banner bzw. Login */ }
+}
+
+// Filter: Topic per MQTT-Wildcard oder Teilstring, Inhalt per Teilstring oder /Regex/.
+// Mehrere Topic-Muster mit Komma; ! davor schließt aus. Die Suche blendet nichts aus,
+// sondern markiert Treffer und springt zwischen ihnen.
+
+function mqttWildcardToRegExp(pattern) {
+  // + = genau ein Topic-Teil, # = alles ab hier. Ohne clawmachine/ vorne gilt das
+  // Muster ab dem Board-Teil (z.B. "+/ota/#" oder "claw_endstop/#").
+  const fullPattern = pattern.startsWith("clawmachine/") ? pattern : `clawmachine/${pattern}`;
+  const regexSource = fullPattern.split("/").map(part => {
+    if (part === "+") return "[^/]+";
+    if (part === "#") return ".*";
+    return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }).join("/").replace(/\/\.\*$/, "(/.*)?");
+  return new RegExp(`^${regexSource}$`);
+}
+
+function parseTopicFilter(text) {
+  const included = [];
+  const excluded = [];
+  for (let term of text.split(",").map(part => part.trim()).filter(Boolean)) {
+    const isExcluded = term.startsWith("!");
+    if (isExcluded) term = term.slice(1).trim();
+    if (!term) continue;
+    const matcher = /[+#]/.test(term)
+      ? (regex => topic => regex.test(topic))(mqttWildcardToRegExp(term))
+      : (needle => topic => topic.toLowerCase().includes(needle))(term.toLowerCase());
+    (isExcluded ? excluded : included).push(matcher);
+  }
+  return topic => (!included.length || included.some(matches => matches(topic)))
+                  && !excluded.some(matches => matches(topic));
+}
+
+function parsePayloadFilter(text) {
+  let term = text.trim();
+  if (!term) return () => true;
+  const isExcluded = term.startsWith("!");
+  if (isExcluded) term = term.slice(1).trim();
+  let matches;
+  const regexMatch = term.match(/^\/(.+)\/([a-z]*)$/);
+  if (regexMatch) {
+    const regex = new RegExp(regexMatch[1], regexMatch[2].includes("i") ? "i" : "");  // wirft bei Fehler
+    matches = payload => regex.test(payload);
+  } else {
+    const needle = term.toLowerCase();
+    matches = payload => payload.toLowerCase().includes(needle);
+  }
+  return payload => matches(payload) !== isExcluded;
+}
+
+let mqttTopicMatcher = () => true;
+let mqttPayloadMatcher = () => true;
+let mqttCurrentSearchIndex = -1;
+
+function updateMqttFilters() {
+  try {
+    mqttTopicMatcher = parseTopicFilter(elements.mqttTopicFilter.value);
+    mqttPayloadMatcher = parsePayloadFilter(elements.mqttPayloadFilter.value);
+    elements.mqttFilterError.textContent = "";
+  } catch (error) {
+    elements.mqttFilterError.textContent = `Ungültiger Ausdruck: ${error.message}`;
+    return;
+  }
+  renderMqttMessages();
+}
+
+function isMqttMessageShown(message) {
+  if (elements.mqttHideUptime.checked && message.topic.endsWith("/metadata/uptime")) return false;
+  return mqttTopicMatcher(message.topic) && mqttPayloadMatcher(message.payload);
+}
+
+// Text mit markierten Suchtreffern (Groß/klein egal) in element schreiben
+function appendHighlightedText(element, text, searchTerm) {
+  if (!searchTerm) { element.append(text); return; }
+  const lowerText = text.toLowerCase();
+  let position = 0;
+  for (let index = lowerText.indexOf(searchTerm); index !== -1; index = lowerText.indexOf(searchTerm, position)) {
+    element.append(text.slice(position, index));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(index, index + searchTerm.length);
+    element.append(mark);
+    position = index + searchTerm.length;
+  }
+  element.append(text.slice(position));
+}
+
+function createMqttMessageElement(message, searchTerm) {
+  const line = document.createElement("div");
+  line.className = "mqtt-message";
+  const time = document.createElement("span");
+  time.className = "time";
+  time.textContent = formatTime(message.receivedAt);
+  const topic = document.createElement("span");
+  topic.className = "topic" + (/\/ota(\/|$)/.test(message.topic) ? " ota" : "");
+  appendHighlightedText(topic, message.topic, searchTerm);
+  const payload = document.createElement("span");
+  payload.className = "payload";
+  appendHighlightedText(payload, message.payload, searchTerm);
+  if (message.isRetained) {
+    const retained = document.createElement("span");
+    retained.className = "retained";
+    retained.textContent = " (retained)";
+    payload.append(retained);
+  }
+  line.append(time, topic, payload);
+  return line;
+}
+
+function mqttSearchMarks() {
+  return [...elements.mqttOutput.querySelectorAll("mark")];
+}
+
+function showMqttSearchPosition(shouldScroll) {
+  const marks = mqttSearchMarks();
+  if (!elements.mqttSearch.value.trim()) {
+    elements.mqttSearchCount.textContent = "";
+    return;
+  }
+  if (!marks.length) {
+    mqttCurrentSearchIndex = -1;
+    elements.mqttSearchCount.textContent = "keine Treffer";
+    return;
+  }
+  mqttCurrentSearchIndex = Math.min(Math.max(mqttCurrentSearchIndex, 0), marks.length - 1);
+  marks.forEach((mark, index) => mark.classList.toggle("current", index === mqttCurrentSearchIndex));
+  elements.mqttSearchCount.textContent = `${mqttCurrentSearchIndex + 1} / ${marks.length}`;
+  if (shouldScroll) marks[mqttCurrentSearchIndex].scrollIntoView({ block: "center" });
+}
+
+function moveMqttSearch(step) {
+  const markCount = mqttSearchMarks().length;
+  if (!markCount) return;
+  mqttCurrentSearchIndex = (mqttCurrentSearchIndex + step + markCount) % markCount;
+  showMqttSearchPosition(true);
+}
+
+function renderMqttMessages() {
+  const shownMessages = mqttMessages.filter(isMqttMessageShown);
+  const searchTerm = elements.mqttSearch.value.trim().toLowerCase();
+  const output = elements.mqttOutput;
+  const isScrolledToBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 30;
+  const previousScrollTop = output.scrollTop;
+  if (shownMessages.length) {
+    output.replaceChildren(...shownMessages.map(message => createMqttMessageElement(message, searchTerm)));
+  } else {
+    output.textContent = mqttMessages.length ? "(keine Nachricht passt zum Filter)" : "(noch keine Nachrichten)";
+  }
+  // Beim Durchsuchen nicht nach unten springen, sonst geht die Treffer-Position verloren
+  output.scrollTop = isScrolledToBottom && !searchTerm ? output.scrollHeight : previousScrollTop;
+  elements.mqttCount.textContent = `${shownMessages.length} von ${mqttMessages.length} angezeigt`;
+  showMqttSearchPosition(false);
+}
+
+async function refreshMqttMessages() {
+  if (isMqttRequestRunning) return;
+  const board = elements.mqttBoard.value;
+  if (board !== mqttBoardOfMessages) {
+    mqttBoardOfMessages = board;
+    mqttMessages = [];
+    mqttLatestSequence = 0;
+  }
+  isMqttRequestRunning = true;
+  try {
+    const { messages, latestSequence } = await requestJson(
+      `/api/mqtt/messages?board=${encodeURIComponent(board)}&after=${mqttLatestSequence}`);
+    if (board !== mqttBoardOfMessages) return;  // Board wurde währenddessen gewechselt
+    if (latestSequence < mqttLatestSequence) mqttMessages = [];  // Admin-Server neu gestartet
+    mqttLatestSequence = latestSequence;
+    if (messages.length || !elements.mqttOutput.childNodes.length) {
+      mqttMessages = mqttMessages.concat(messages).slice(-MAXIMUM_SHOWN_MQTT_MESSAGES);
+      renderMqttMessages();
+    }
+  } catch (error) { /* Banner bzw. Login */ }
+  finally { isMqttRequestRunning = false; }
+}
+
+elements.mqttBoard.addEventListener("change", () => {
+  elements.mqttBoard.blur();
+  refreshMqttMessages().then(() => { elements.mqttOutput.scrollTop = elements.mqttOutput.scrollHeight; });
+});
+elements.mqttTopicFilter.addEventListener("input", updateMqttFilters);
+elements.mqttPayloadFilter.addEventListener("input", updateMqttFilters);
+elements.mqttHideUptime.addEventListener("change", renderMqttMessages);
+elements.mqttClear.addEventListener("click", () => { mqttMessages = []; renderMqttMessages(); });
+elements.mqttSearch.addEventListener("input", () => {
+  mqttCurrentSearchIndex = 0;
+  renderMqttMessages();
+  showMqttSearchPosition(true);
+});
+elements.mqttSearch.addEventListener("keydown", event => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  moveMqttSearch(event.shiftKey ? -1 : 1);
+});
+elements.mqttSearchPrevious.addEventListener("click", () => moveMqttSearch(-1));
+elements.mqttSearchNext.addEventListener("click", () => moveMqttSearch(1));
+
 // ─── Start ───────────────────────────────────────────────────────────────────
 
 setInterval(() => { if (!elements.adminView.hidden) refreshOverview(); }, OVERVIEW_INTERVAL_MILLISECONDS);
@@ -414,6 +693,10 @@ setInterval(() => { if (!elements.adminView.hidden && isJobRunning) refreshJob()
 setInterval(() => {
   if (!elements.adminView.hidden && elements.logAutoRefresh.checked) refreshLogs();
 }, LOG_INTERVAL_MILLISECONDS);
+setInterval(() => { if (!elements.adminView.hidden) refreshMqttBoards(); }, MQTT_BOARDS_INTERVAL_MILLISECONDS);
+setInterval(() => {
+  if (!elements.adminView.hidden && !elements.mqttPause.checked) refreshMqttMessages();
+}, MQTT_INTERVAL_MILLISECONDS);
 
 fetch("/api/session")
   .then(response => response.json())

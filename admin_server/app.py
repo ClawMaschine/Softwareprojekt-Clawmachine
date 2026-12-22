@@ -1,4 +1,5 @@
-"""Admin-Web-UI: Docker-Services steuern, Projekt aktualisieren, Firmware per OTA.
+"""Admin-Web-UI: Docker-Services steuern, Projekt aktualisieren, Firmware per OTA,
+MQTT-Nachrichten pro Board mitlesen.
 
 Alles, was eine Aktion wirklich tut, steckt in `manage` (clawmachine_manage/) bzw.
 `docker compose`. Dieser Server startet nur die passenden Befehle und zeigt deren
@@ -6,6 +7,7 @@ Ausgabe an, damit Terminal und Web-UI dasselbe machen.
 """
 
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -22,6 +24,7 @@ from admin_server.authentication import (
 )
 from admin_server.configuration import load_admin_configuration
 from admin_server.jobs import JobAlreadyRunningError, job_runner
+from admin_server.mqtt_monitor import mqtt_monitor
 from admin_server.system_status import (
     read_git_state,
     read_ota_environments,
@@ -34,7 +37,16 @@ STATIC_DIRECTORY = Path(__file__).parent / "static"
 MANAGE_COMMAND = [sys.executable, "-m", "clawmachine_manage"]
 MAXIMUM_LOG_TAIL_LINES = 2000
 
-app = FastAPI(title="Clawmachine Admin", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    mqtt_monitor.start()
+    yield
+    mqtt_monitor.stop()
+
+
+app = FastAPI(title="Clawmachine Admin", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
 # ─── Anmeldung ────────────────────────────────────────────────────────────────
@@ -103,6 +115,17 @@ def service_logs(service_name: str, tail: int = 300):
     _require_known_service(service_name)
     tail_line_count = max(1, min(tail, MAXIMUM_LOG_TAIL_LINES))
     return {"service": service_name, "logs": read_service_logs(service_name, tail_line_count)}
+
+
+@app.get("/api/mqtt/boards", dependencies=[Depends(require_session)])
+def mqtt_boards():
+    return mqtt_monitor.boards_snapshot()
+
+
+@app.get("/api/mqtt/messages", dependencies=[Depends(require_session)])
+def mqtt_messages(board: str | None = None, after: int = 0):
+    """board leer = alle Boards; after = zuletzt gesehene Sequenznummer (nur Neues holen)."""
+    return mqtt_monitor.messages_snapshot(board or None, after)
 
 
 # ─── Aktionen ─────────────────────────────────────────────────────────────────
