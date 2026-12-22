@@ -23,7 +23,8 @@
     p  { color: #8b949e; margin: 0; }
 
     /* camera-frame.html refresht sich per <meta http-equiv="refresh"> selbst
-       neu und holt dabei ein frisches Einzelbild (siehe webserver.py) — ein
+       neu und holt dabei ein frisches Einzelbild — direkt von der ESP32-CAM
+       oder vom Python-Server, siehe [camera] player_page_source — ein
        "Diashow"-Livebild ganz ohne JavaScript. Kein direkter MJPEG-<img>
        mehr: multipart/x-mixed-replace wird von manchen Captive-Portal-
        Browsern (z.B. Switch 2) gar nicht dargestellt. */
@@ -60,9 +61,12 @@
       cameraImage.className = "camera-image";
       cameraImage.alt = "Live-Kamerabild der Klaue";
 
-      // Höchstens so oft anfragen, wie die Kamera neue Bilder liefert
-      // (frame_rate in config.ini) — schneller ergibt nur doppelte Bilder.
-      var minimumMillisecondsBetweenRequests = 1000 / 15;
+      // Beide Werte erzeugt `uv run manage generate second-page` aus [camera] in
+      // config.ini (läuft auch beim Docker-Build) — nicht von Hand ändern.
+      // Kommt das Bild direkt von der ESP32-CAM, fragt jeder Zuschauer sie selbst
+      // an; der Abstand hält die Last auf der ESP klein.
+      var cameraSnapshotUrl = "http://192.168.0.50/capture";
+      var minimumMillisecondsBetweenRequests = 250;
       var lastRequestTime = 0;
 
       function scheduleNextSnapshot() {
@@ -75,7 +79,7 @@
         lastRequestTime = new Date().getTime();
         requestCounter += 1;
         // Wechselnder Query-Parameter, damit der Browser wirklich neu lädt
-        cameraImage.src = "/camera/snapshot?frame=" + requestCounter;
+        cameraImage.src = cameraSnapshotUrl + "?frame=" + requestCounter;
       }
 
       cameraImage.onload = scheduleNextSnapshot;

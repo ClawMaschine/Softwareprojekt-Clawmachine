@@ -135,6 +135,13 @@ def generate_frontend_environment() -> None:
     raise typer.Exit(generate.generate_frontend_environment())
 
 
+@generate_app.command("second-page")
+def generate_second_page() -> None:
+    """config.ini [camera] → Kamera-Adresse der Spielerseite (second_page/)."""
+    from clawmachine_manage import generate
+    raise typer.Exit(generate.generate_second_page())
+
+
 # ─── setup ────────────────────────────────────────────────────────────────────
 
 @setup_app.command("dev")

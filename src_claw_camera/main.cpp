@@ -1,8 +1,15 @@
 // Kamera-Board (ESP32-CAM, AI-Thinker-Pinout).
 //
-// Liefert einen MJPEG-Stream per HTTP unter http://<ip>:<port>/stream. Der
-// Python-Server ist der einzige Abnehmer und verteilt die Bilder an die Browser
-// weiter (die ESP32-CAM schafft selbst nur ein bis zwei gleichzeitige Clients).
+// Zwei Wege zum Bild:
+// - Einzelbilder unter http://<ip>/capture (Port 80). Die Spielerseite (second_page)
+//   holt sie direkt hier ab, ohne den Python-Server ([camera] player_page_source).
+//   Anfragen werden nacheinander bedient (ca. 50 ms pro Bild), mehrere Zuschauer
+//   teilen sich also insgesamt rund 20 Bilder pro Sekunde.
+// - MJPEG-Stream unter http://<ip>:81/stream, immer nur für EINEN Zuschauer: der
+//   Stream belegt den Task seines Servers, solange er läuft.
+//
+// Die IP ist fest (CLAW_CAMERA_STATIC_IP aus [camera] esp32_static_ip), damit die
+// Spielerseite die Kamera ohne Umweg findet. "" = DHCP.
 //
 // Auf niedrige Latenz ausgelegt:
 // - Die Kamera kodiert JPEG in Hardware, auf dem ESP wird nichts umgerechnet.
@@ -62,6 +69,18 @@
 // Port der Testseite (/) und des Einzelbilds (/capture).
 #ifndef CLAW_CAMERA_PAGE_HTTP_PORT
 #define CLAW_CAMERA_PAGE_HTTP_PORT 80
+#endif
+
+// Gleichzeitig offene Verbindungen: jeder Zuschauer der Spielerseite hält eine
+// Keep-Alive-Verbindung auf Port 80. lwIP hat insgesamt nur 16 Sockets (MQTT,
+// OTA und die Server selbst brauchen auch welche), daher Stream-Server klein.
+// Mehr Zuschauer gehen trotzdem: lru_purge schließt dann die älteste Verbindung,
+// deren Browser sich beim nächsten Bild einfach neu verbindet.
+#ifndef CLAW_CAMERA_PAGE_MAXIMUM_OPEN_SOCKETS
+#define CLAW_CAMERA_PAGE_MAXIMUM_OPEN_SOCKETS 8
+#endif
+#ifndef CLAW_CAMERA_STREAM_MAXIMUM_OPEN_SOCKETS
+#define CLAW_CAMERA_STREAM_MAXIMUM_OPEN_SOCKETS 2
 #endif
 
 // Bild drehen, je nachdem wie die Kamera in der Maschine montiert ist.
@@ -348,6 +367,7 @@ void startHttpServers()
   pageServerConfiguration.server_port = CLAW_CAMERA_PAGE_HTTP_PORT;
   pageServerConfiguration.ctrl_port = 32768;
   pageServerConfiguration.lru_purge_enable = true;
+  pageServerConfiguration.max_open_sockets = CLAW_CAMERA_PAGE_MAXIMUM_OPEN_SOCKETS;
 
   if (httpd_start(&pageServer, &pageServerConfiguration) == ESP_OK) {
     const httpd_uri_t indexRoute = {"/", HTTP_GET, handleIndexRequest, nullptr};
@@ -366,6 +386,7 @@ void startHttpServers()
   // Neue Verbindungen verdrängen die älteste, falls der Server nach einem
   // Neustart neu verbindet, bevor die alte Verbindung als tot erkannt wurde.
   streamServerConfiguration.lru_purge_enable = true;
+  streamServerConfiguration.max_open_sockets = CLAW_CAMERA_STREAM_MAXIMUM_OPEN_SOCKETS;
 
   if (httpd_start(&streamServer, &streamServerConfiguration) == ESP_OK) {
     const httpd_uri_t streamRoute = {"/stream", HTTP_GET, handleStreamRequest, nullptr};
@@ -377,6 +398,38 @@ void startHttpServers()
     Serial.printf("[CAMERA] Stream auf Port %d (/stream)\n", CLAW_CAMERA_HTTP_PORT);
   } else {
     Serial.println("[CAMERA] HTTP-Server für den Stream konnte nicht gestartet werden");
+  }
+}
+
+// ─── Feste IP ────────────────────────────────────────────────────────────────
+
+// Vor dem ersten WiFi.begin() aufrufen (passiert in maintainConnection()).
+// WiFi.config() startet das STA-Interface selbst und schaltet DHCP ab.
+void configureStaticIpAddress()
+{
+  const char *staticIpText = CLAW_CAMERA_STATIC_IP;
+  if (staticIpText[0] == '\0') {
+    Serial.println("[CAMERA] IP per DHCP");
+    return;
+  }
+
+  IPAddress staticIp;
+  IPAddress gatewayIp;
+  if (!staticIp.fromString(staticIpText) || !gatewayIp.fromString(CLAW_HOTSPOT_GATEWAY_IP)) {
+    Serial.printf("[CAMERA] Ungültige IP in firmware_config.h (%s / %s) — nutze DHCP\n",
+                  staticIpText, CLAW_HOTSPOT_GATEWAY_IP);
+    return;
+  }
+  const uint32_t subnetMaskBits =
+      CLAW_HOTSPOT_PREFIX_LENGTH == 0 ? 0 : 0xFFFFFFFFu << (32 - CLAW_HOTSPOT_PREFIX_LENGTH);
+  const IPAddress subnetMask(subnetMaskBits >> 24, (subnetMaskBits >> 16) & 0xFF,
+                             (subnetMaskBits >> 8) & 0xFF, subnetMaskBits & 0xFF);
+
+  // DNS = Server (captive-dns); die Kamera selbst löst keine Namen auf.
+  if (WiFi.config(staticIp, gatewayIp, subnetMask, gatewayIp)) {
+    Serial.printf("[CAMERA] Feste IP %s (Gateway %s)\n", staticIpText, CLAW_HOTSPOT_GATEWAY_IP);
+  } else {
+    Serial.println("[CAMERA] WiFi.config fehlgeschlagen — nutze DHCP");
   }
 }
 
@@ -467,6 +520,7 @@ void setup()
 #else
   cameraConnection.setMessageCallback(onMqttMessage);
   cameraConnection.begin();
+  configureStaticIpAddress();
   WiFi.setSleep(false);
   otaUpdater.setHealthCheck(isCameraWorking);
   otaUpdater.setBeforeUpdateCallback(stopStreamBeforeUpdate);

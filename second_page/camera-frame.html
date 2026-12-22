@@ -4,10 +4,12 @@
 <head>
   <meta charset="UTF-8">
   <!-- Kein JS erlaubt/nötig — lädt sich per Meta-Refresh selbst neu und holt
-       dabei ein frisches Einzelbild (siehe Cache-Control in webserver.py).
+       dabei ein frisches Einzelbild (die ESP32-CAM bzw. webserver.py senden
+       Cache-Control: no-store). Refresh-Intervall und Bild-Adresse erzeugt
+       `uv run manage generate second-page` aus [camera] in config.ini.
        Dieses Dokument liegt in einem <iframe> in index.html, damit nur das
        Bild flackert und nicht die ganze Seite. -->
-  <meta http-equiv="refresh" content="0.3">
+  <meta http-equiv="refresh" content="0.25">
   <title>Kamera</title>
   <style>
     body {
@@ -24,7 +26,7 @@
 </head>
 
 <body>
-  <img src="/camera/snapshot" alt="Live-Kamerabild der Klaue">
+  <img id="camera-snapshot" src="http://192.168.0.50/capture" alt="Live-Kamerabild der Klaue">
 </body>
 
 </html>

@@ -32,6 +32,21 @@
 #define CLAW_MQTT_USER_PASSWORD "claw_secret"
 #endif
 
+// Feste IP der ESP32-CAM (claw_camera) im Hotspot-Netz, damit die Spielerseite das
+// Kamerabild direkt von ihr laden kann. "" = per DHCP. Kommt aus [camera]
+// esp32_static_ip bzw. [hotspot] ip/prefix (uv run manage generate firmware-config).
+#ifndef CLAW_CAMERA_STATIC_IP
+#define CLAW_CAMERA_STATIC_IP "192.168.0.50"
+#endif
+
+#ifndef CLAW_HOTSPOT_GATEWAY_IP
+#define CLAW_HOTSPOT_GATEWAY_IP "192.168.0.103"
+#endif
+
+#ifndef CLAW_HOTSPOT_PREFIX_LENGTH
+#define CLAW_HOTSPOT_PREFIX_LENGTH 24
+#endif
+
 #ifndef CLAW_DEVICE_ADDED_TOPIC
 #define CLAW_DEVICE_ADDED_TOPIC "clawmachine/device/added"
 #endif
