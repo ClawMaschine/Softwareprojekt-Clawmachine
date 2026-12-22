@@ -99,7 +99,7 @@ void setup()
   Serial.printf("[MOTOR_CONTROLLER] Motor Shield A I2C Address: 0x%02X\n", CLAW_MOTOR_SHIELD_A_I2C_ADDRESS);
   Serial.printf("[MOTOR_CONTROLLER] Motor Shield B I2C Address    : 0x%02X\n", CLAW_MOTOR_SHIELD_B_I2C_ADDRESS);
   Serial.printf("[MOTOR_CONTROLLER] Max RPM: %d\n", CLAW_MOTOR_MAX_REVOLUTIONS_PER_MINUTE);
-  Serial.printf("[MOTOR_CONTROLLER] Acceleration: %.1f %%/s\n", CLAW_MOTOR_ACCELERATION_PERCENT_PER_SECOND);
+  Serial.printf("[MOTOR_CONTROLLER] Acceleration: %.1f %%/s\n", static_cast<float>(CLAW_MOTOR_ACCELERATION_PERCENT_PER_SECOND));
   Serial.printf("[MOTOR_CONTROLLER] Claw Servo Pin: %d\n", CLAW_CLAW_SERVO_PIN);
   Serial.printf("[MOTOR_CONTROLLER] OTA Allowed Host: %s\n", CLAW_MQTT_BROKER_HOST);
   Serial.println("[MOTOR_CONTROLLER] Serial-Menue: 's' = Motor-Einstellungen anzeigen");

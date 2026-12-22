@@ -259,12 +259,16 @@ esp_err_t handleStreamRequest(httpd_req_t *request)
 
     const unsigned long statisticsElapsedMilliseconds = millis() - statisticsStartMilliseconds;
     if (statisticsElapsedMilliseconds >= STREAM_STATISTICS_INTERVAL_MILLISECONDS) {
+      // Signalstärke zum Hotspot: unter etwa -75 dBm bricht der Durchsatz ein (im
+      // Testmodus ist das Board selbst der Access Point, dort gibt es keinen Wert).
+      const int signalStrengthDbm = WiFi.getMode() == WIFI_STA ? WiFi.RSSI() : 0;
       Serial.printf(
-          "[CAMERA] %.1f fps, %u KB/Bild, %u ms Senden/Bild, %.0f KB/s\n",
+          "[CAMERA] %.1f fps, %u KB/Bild, %u ms Senden/Bild, %.0f KB/s, Signal %d dBm\n",
           statisticsFrameCount * 1000.0f / statisticsElapsedMilliseconds,
           static_cast<unsigned>(statisticsByteCount / statisticsFrameCount / 1024),
           static_cast<unsigned>(statisticsSendMilliseconds / statisticsFrameCount),
-          statisticsByteCount / 1.024f / statisticsElapsedMilliseconds);
+          statisticsByteCount / 1.024f / statisticsElapsedMilliseconds,
+          signalStrengthDbm);
       statisticsStartMilliseconds = millis();
       statisticsFrameCount = 0;
       statisticsByteCount = 0;
