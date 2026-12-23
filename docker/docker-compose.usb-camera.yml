@@ -1,0 +1,11 @@
+# USB-Webcam für den Server-Container ([camera] source = usb in config.ini).
+#
+# Wird von `uv run manage` (clawmachine_manage/common.py, compose_command) nur dann mit -f
+# dazugenommen, wenn /dev/video<device_index> auf dem Host existiert, und setzt dafür
+# CLAWMACHINE_CAMERA_DEVICE. Direkt mit docker compose:
+#   CLAWMACHINE_CAMERA_DEVICE=/dev/video0 docker compose -f docker-compose.yml -f docker-compose.usb-camera.yml up -d
+services:
+  server:
+    devices:
+      # Gleicher Pfad im Container: python_server/camera.py öffnet /dev/video<device_index>
+      - "${CLAWMACHINE_CAMERA_DEVICE:-/dev/video0}:${CLAWMACHINE_CAMERA_DEVICE:-/dev/video0}"

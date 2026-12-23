@@ -78,13 +78,9 @@ services:
     volumes:
       # Firmware-Binaries fuer OTA (Endpunkt /firmware/..., siehe webserver.py)
       - ../firmware_updates:/app/firmware_updates:ro
-    devices:
-      # USB-Webcam am Host — Index prüfen (z.B. `v4l2-ctl --list-devices`),
-      # falls die Kamera nicht an /dev/video0 hängt.
-      # Mit [camera] source = esp32 und ohne angeschlossene Webcam
-      # den ganzen devices-Block auskommentieren, sonst startet der Container nicht
-      # (Docker bricht ab, wenn /dev/video0 fehlt).
-      - "/dev/video0:/dev/video0"
+    # USB-Webcam: steht in docker-compose.usb-camera.yml und wird von `uv run manage`
+    # nur bei [camera] source = usb und vorhandenem /dev/video<device_index> dazugenommen
+    # (Docker bricht den Start ab, wenn ein Gerät aus devices: fehlt).
 
 networks:
   clawmachine_network:

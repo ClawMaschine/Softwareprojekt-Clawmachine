@@ -25,6 +25,7 @@ from clawmachine_manage.common import (
     print_log_line,
     run_command,
     stream_command,
+    usb_camera_device_path,
 )
 from clawmachine_manage.mosquitto import BROKER_CONTAINER_NAME, ensure_mosquitto_password_file
 
@@ -105,6 +106,10 @@ def _prepare_start() -> bool:
     if not ensure_mosquitto_password_file():
         console.print("  [red]✗ Ohne Mosquitto-Passwortdatei startet der Broker nicht – Abbruch[/]")
         return False
+    camera_device_path = usb_camera_device_path()
+    if camera_device_path is not None and not camera_device_path.exists():
+        console.print(f"  [yellow]! {camera_device_path} fehlt – Server startet ohne Kamerabild "
+                      "(USB-Webcam anstecken oder [camera] source/device_index in config.ini prüfen)[/]")
     return True
 
 

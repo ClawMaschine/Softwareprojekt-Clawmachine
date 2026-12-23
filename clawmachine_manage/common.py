@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+from configparser import ConfigParser
 from pathlib import Path
 
 from rich.console import Console
@@ -21,11 +22,29 @@ COMPOSE_FILE_PATH = REPOSITORY_ROOT / "docker" / "docker-compose.yml"
 # Lokaler, nicht eingecheckter Override (siehe docker/docker-compose.override.yml).
 # Mit explizitem -f wird er von docker compose NICHT automatisch geladen.
 COMPOSE_OVERRIDE_FILE_PATH = COMPOSE_FILE_PATH.with_name("docker-compose.override.yml")
+# Reicht die USB-Webcam an den Server-Container durch. Nur dabei, wenn sie gebraucht wird
+# und angeschlossen ist: ein fehlendes Gerät in devices: verhindert sonst den Containerstart.
+USB_CAMERA_COMPOSE_FILE_PATH = COMPOSE_FILE_PATH.with_name("docker-compose.usb-camera.yml")
+USB_CAMERA_DEVICE_ENVIRONMENT_VARIABLE = "CLAWMACHINE_CAMERA_DEVICE"
+
+
+def usb_camera_device_path() -> Path | None:
+    """/dev/video<device_index> bei [camera] source = usb, sonst None (Bild kommt von der ESP32-CAM)."""
+    config = ConfigParser()
+    config.read([CONFIG_INI_PATH, CONFIG_LOCAL_INI_PATH])
+    if config.get("camera", "source", fallback="usb").strip().lower() != "usb":
+        return None
+    return Path(f"/dev/video{config.getint('camera', 'device_index', fallback=0)}")
 
 
 def compose_command(*arguments: str) -> list[str]:
-    """`docker compose -f ... [-f override] <arguments>` als Befehlsliste."""
+    """`docker compose -f ... [-f usb-camera] [-f override] <arguments>` als Befehlsliste."""
     file_arguments = ["-f", str(COMPOSE_FILE_PATH)]
+    camera_device_path = usb_camera_device_path()
+    if camera_device_path is not None and camera_device_path.exists():
+        file_arguments += ["-f", str(USB_CAMERA_COMPOSE_FILE_PATH)]
+        # Von docker-compose.usb-camera.yml gelesen; subprocess erbt die Umgebung.
+        os.environ[USB_CAMERA_DEVICE_ENVIRONMENT_VARIABLE] = str(camera_device_path)
     if COMPOSE_OVERRIDE_FILE_PATH.exists():
         file_arguments += ["-f", str(COMPOSE_OVERRIDE_FILE_PATH)]
     return ["docker", "compose", *file_arguments, *arguments]
