@@ -30,7 +30,7 @@
        neu und holt dabei ein frisches Einzelbild — direkt von der ESP32-CAM
        oder vom Python-Server, siehe [camera] player_page_source — ein
        "Diashow"-Livebild ganz ohne JavaScript. Mit JavaScript läuft der
-       MJPEG-Stream; Rückfall auf Einzelbilder siehe Skript unten. */
+       MJPEG-Stream bzw. Einzelbilder, siehe Skript unten. */
     .camera-frame,
     .camera-image {
       position: fixed;
@@ -154,8 +154,8 @@
          parallel   so viele Einzelbilder gleichzeitig anfragen (snapshots, Standard 2)
          width      Bildbreite in Pixeln  } rechnet nur der Kamera-Emulator um,
          quality    JPEG-Qualität 10-95   } die ESP32-CAM ignoriert beides
-       Kommt in stream/fetch nach 4 s kein Bild, geht es mit Einzelbildern weiter
-       (die ESP32-CAM bedient den Stream nur für EINEN Zuschauer).
+       Bricht der Stream ab oder kommt nach 4 s kein Bild, verbindet sich die Seite
+       neu — sie bleibt beim Stream (kein Wechsel auf Einzelbilder).
        Bewusst ES5 (var, function) für alte WebKit-Browser. -->
   <script>
     (function () {
@@ -272,17 +272,24 @@
 
       var hasSwitchedToSnapshots = false;
 
+      var imageStreamAttempt = 0;
+
       function startImageStream() {
-        cameraImage.onerror = function () {
-          if (hasSwitchedToSnapshots) return;
-          // Lief der Stream schon (Kamera neu gestartet, WLAN kurz weg): neu verbinden.
-          // Lief er nie, übernimmt der Timeout unten.
-          if (cameraImage.naturalWidth > 0) setTimeout(startImageStream, STREAM_RETRY_DELAY_MILLISECONDS);
-        };
+        // Jeder Verbindungsversuch bekommt eine Nummer: Fehler und Timeout eines
+        // älteren Versuchs dürfen keinen zweiten, parallelen Neustart auslösen.
+        var attempt = ++imageStreamAttempt;
+        function restartIfCurrent() {
+          if (attempt !== imageStreamAttempt) return;
+          imageStreamAttempt++;  // dieser Versuch ist erledigt, ein zweiter Auslöser ändert nichts
+          setTimeout(startImageStream, STREAM_RETRY_DELAY_MILLISECONDS);
+        }
+        // Abbruch (Kamera neu gestartet, WLAN kurz weg, Server ohne Kamera): neu verbinden.
+        cameraImage.onerror = restartIfCurrent;
         // Wechselnder Query-Parameter: frische Verbindung statt Browser-Cache
         cameraImage.src = addQuery(cameraStreamUrl, "session=" + now() + imageOptionsQuery);
+        // Hängt die Verbindung ohne Bild und ohne Fehler: ebenfalls neu verbinden.
         setTimeout(function () {
-          if (!hasSwitchedToSnapshots && !(cameraImage.naturalWidth > 0)) switchToSnapshots();
+          if (!(cameraImage.naturalWidth > 0)) restartIfCurrent();
         }, STREAM_START_TIMEOUT_MILLISECONDS);
       }
 
@@ -392,7 +399,6 @@
         var images = [frontImage, backImage];
         var pendingFrame = null;
         var isDisplayingFrame = false;
-        var hasReceivedFrame = false;
 
         function displayPendingFrame() {
           if (!pendingFrame || isDisplayingFrame) return;
@@ -423,7 +429,6 @@
         }
 
         function receiveFrame(frameBytes) {
-          hasReceivedFrame = true;
           if (pendingFrame) statistics.droppedFrames++;
           pendingFrame = frameBytes;
           displayPendingFrame();
@@ -463,15 +468,12 @@
               return reader.read().then(readChunk);
             })
             ["catch"](function () {
-              if (hasSwitchedToSnapshots) return;
-              if (hasReceivedFrame) setTimeout(connect, STREAM_RETRY_DELAY_MILLISECONDS);
+              // Abbruch oder Fehler (auch HTTP 503 ohne Kamera): neu verbinden, beim Stream bleiben.
+              setTimeout(connect, STREAM_RETRY_DELAY_MILLISECONDS);
             });
         }
 
         connect();
-        setTimeout(function () {
-          if (!hasReceivedFrame) switchToSnapshots();
-        }, STREAM_START_TIMEOUT_MILLISECONDS);
       }
 
       // ─── Vollbild ─────────────────────────────────────────────────────────

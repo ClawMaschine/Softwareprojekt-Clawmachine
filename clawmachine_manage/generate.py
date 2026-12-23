@@ -206,7 +206,7 @@ def generate_second_page() -> int:
 
     print("second_page aktualisiert:")
     print(f"  Livestream  = {stream_url}")
-    print(f"  Einzelbild  = {snapshot_url} (Rückfall und Seite ohne JavaScript)")
+    print(f"  Einzelbild  = {snapshot_url} (Switch-Browser und Seite ohne JavaScript)")
     print(f"  Abstand     = {milliseconds_between_frames} ms pro Einzelbild und Zuschauer")
     return 0
 
