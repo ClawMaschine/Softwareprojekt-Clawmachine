@@ -25,6 +25,10 @@ services:
     restart: always
     # host-Netzwerk: Container bindet direkt auf 192.168.0.103:53 (Hotspot-Interface)
     network_mode: host
+    volumes:
+      # Schalter für den Internet-Modus (scripts/setup/hotspot_internet.py). Fehlt der
+      # Ordner auf dem Host, legt Docker ihn leer an → Captive-Modus wie bisher.
+      - /etc/clawmachine:/etc/clawmachine:ro
 
   # Second Page: statische Test-Seite (reines HTML, kein JS). Liegt bewusst auf
   # Port 80 — dahin leitet captive-dns alle Anfragen um, das Angular-Frontend
