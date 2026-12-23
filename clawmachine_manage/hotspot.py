@@ -5,6 +5,7 @@ Idempotent – sicher mehrfach ausführbar.
 """
 
 import re
+import shutil
 import subprocess
 import sys
 import time
