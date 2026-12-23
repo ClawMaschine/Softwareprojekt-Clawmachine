@@ -166,8 +166,8 @@
 
       // Diese drei Werte erzeugt `uv run manage generate second-page` aus [camera]
       // in config.ini (läuft auch beim Docker-Build) — nicht von Hand ändern.
-      var cameraStreamUrl = "http://192.168.0.50:81/stream";
-      var cameraSnapshotUrl = "http://192.168.0.50/capture";
+      var cameraStreamUrl = "/camera/stream";
+      var cameraSnapshotUrl = "/camera/snapshot";
       var minimumMillisecondsBetweenRequests = 67;
 
       var STREAM_START_TIMEOUT_MILLISECONDS = 4000;
