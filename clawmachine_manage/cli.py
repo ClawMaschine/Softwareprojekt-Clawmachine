@@ -28,7 +28,12 @@ camera_emulator_app = typer.Typer(
 )
 app.add_typer(setup_app, name="setup")
 app.add_typer(generate_app, name="generate")
+internet_app = typer.Typer(
+    help="Internet des Servers an die Geräte im Hotspot weitergeben (Switch bleibt auf der second_page).",
+    no_args_is_help=True,
+)
 app.add_typer(camera_emulator_app, name="camera-emulator")
+app.add_typer(internet_app, name="internet")
 
 AssumeYesOption = Annotated[
     bool, typer.Option("--yes", "-y", help="Alle Rückfragen mit dem Standardwert beantworten.")
@@ -217,6 +222,41 @@ def setup_install_debs() -> None:
     require_root()
     from clawmachine_manage.deb_packages import install_deb_packages
     raise typer.Exit(install_deb_packages())
+
+
+
+# ─── Internetzugang im Hotspot ────────────────────────────────────────────────
+
+@internet_app.command("enable")
+def internet_enable() -> None:
+    """Internet an: NAT zum Internet-Interface, captive-dns fragt echte DNS-Server (fragt nach sudo)."""
+    require_root()
+    from clawmachine_manage import hotspot_internet
+    raise typer.Exit(hotspot_internet.enable())
+
+
+@internet_app.command("disable")
+def internet_disable() -> None:
+    """Internet aus: NAT-Regeln weg, captive-dns leitet wieder alles auf die second_page (fragt nach sudo)."""
+    require_root()
+    from clawmachine_manage import hotspot_internet
+    raise typer.Exit(hotspot_internet.disable())
+
+
+@internet_app.command("status")
+def internet_status() -> None:
+    """Zeigt, ob der Internetzugang an ist, mit DNS-Upstream und iptables-Regeln (fragt nach sudo)."""
+    require_root()
+    from clawmachine_manage import hotspot_internet
+    raise typer.Exit(hotspot_internet.status())
+
+
+@internet_app.command("apply", hidden=True)
+def internet_apply() -> None:
+    """Nur NAT-Regeln neu setzen, falls an (vom Boot-Dienst aufgerufen)."""
+    require_root()
+    from clawmachine_manage import hotspot_internet
+    raise typer.Exit(hotspot_internet.apply())
 
 
 def main() -> None:

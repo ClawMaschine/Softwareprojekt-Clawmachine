@@ -1,7 +1,7 @@
 #!/bin/sh
 # Wählt den Modus von captive-dns beim Containerstart:
 #   /etc/clawmachine/captive-dns-internet.conf vorhanden (vom Host eingehängt, geschrieben
-#   von scripts/setup/hotspot_internet.py enable) → Internet-Modus, Upstream-DNS daraus.
+#   von uv run manage internet enable) → Internet-Modus, Upstream-DNS daraus.
 #   sonst → Captive-Modus wie bisher (alles auf die Hotspot-IP).
 INTERNET_UPSTREAM_CONFIG=/etc/clawmachine/captive-dns-internet.conf
 

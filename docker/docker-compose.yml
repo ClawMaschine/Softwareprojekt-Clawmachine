@@ -26,7 +26,7 @@ services:
     # host-Netzwerk: Container bindet direkt auf 192.168.0.103:53 (Hotspot-Interface)
     network_mode: host
     volumes:
-      # Schalter für den Internet-Modus (scripts/setup/hotspot_internet.py). Fehlt der
+      # Schalter für den Internet-Modus (uv run manage internet enable/disable). Fehlt der
       # Ordner auf dem Host, legt Docker ihn leer an → Captive-Modus wie bisher.
       - /etc/clawmachine:/etc/clawmachine:ro
 

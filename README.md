@@ -49,6 +49,7 @@ Der Ablauf zeigt den Systemzustand, plant die Schritte (Docker, uv sync, WLAN-Ho
 | `manage setup dev [-y]` | Lokale Entwicklungsumgebung einrichten |
 | `manage setup server [-y]` | Server einrichten (root) |
 | `manage setup hotspot [-y] [--uninstall]` | WLAN-Hotspot einrichten bzw. zurückbauen (root) |
+| `manage internet enable\|disable\|status` | Internet des Servers an Hotspot-Geräte weitergeben (NAT + captive-dns im Internet-Modus, die Switch bleibt auf der second_page; root) |
 | `manage setup install-debs` | `.deb`-Pakete aus `data/deb_files/` installieren (Offline, root) |
 
 Die alten Skripte unter `scripts/` (z.B. `python3 scripts/run/start_project.py`) gibt es weiterhin als

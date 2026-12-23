@@ -108,6 +108,7 @@ uv run manage --help             # start, stop, dashboard, logs, mqtt-messages, 
                                  # camera-emulator, generate, setup, ...
 uv run manage start              # alle Docker-Services bauen + starten
 uv run manage ota <env>          # Firmware bauen und per OTA verteilen
+uv run manage internet enable    # Server-Internet an Hotspot-Geräte weitergeben (disable/status)
 ```
 
 - `manage` ist das Paket `clawmachine_manage/` (Typer-CLI in `cli.py`, Fachlogik je Modul).
